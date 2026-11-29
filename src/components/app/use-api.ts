@@ -2,6 +2,53 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+const TOKEN_STORAGE_KEY = "mailcast_session_token";
+
+export function getStoredSessionToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return (
+      window.sessionStorage.getItem(TOKEN_STORAGE_KEY) ||
+      window.localStorage.getItem(TOKEN_STORAGE_KEY)
+    );
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredSessionToken(token: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } catch {
+    /* ignore */
+  }
+  try {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function clearStoredSessionToken(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+  try {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function getAuthHeaders(): Record<string, string> {
+  const token = getStoredSessionToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 interface UseFetchResult<T> {
   data: T | undefined;
   loading: boolean;
@@ -40,7 +87,11 @@ export function useFetch<T>(url: string | null): UseFetchResult<T> {
       try {
         const res = await fetch(url, {
           signal: ctrl.signal,
-          headers: { Accept: "application/json" },
+          credentials: "include",
+          headers: {
+            Accept: "application/json",
+            ...getAuthHeaders(),
+          },
         });
         const text = await res.text();
         let json: unknown = undefined;
@@ -83,9 +134,11 @@ export async function apiFetch<T = unknown>(
 ): Promise<T> {
   const res = await fetch(url, {
     ...init,
+    credentials: "include",
     headers: {
       Accept: "application/json",
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...getAuthHeaders(),
       ...(init?.headers || {}),
     },
   });

@@ -19,7 +19,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useAppStore, type DashboardSection } from "@/hooks/use-app-store";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { apiFetch } from "./use-api";
+import { apiFetch, clearStoredSessionToken } from "./use-api";
 
 interface NavItem {
   id: DashboardSection;
@@ -182,6 +182,7 @@ function SignOutButton() {
         setBusy(true);
         try {
           await apiFetch("/api/auth/logout", { method: "POST" });
+          clearStoredSessionToken();
           router.push("/login");
           router.refresh();
         } finally {

@@ -1,5 +1,6 @@
 import { markdownToHtml } from "./markdown.ts";
 import { sanitizeEmailHtml } from "./email-template.ts";
+import { stripBuilderStateComment } from "./email-builder.ts";
 
 /** Replace personalization placeholders with neutral text for public viewing. */
 export function stripMergeTags(text: string): string {
@@ -12,7 +13,8 @@ export function stripMergeTags(text: string): string {
 
 /** Convert a campaign body into safe, self-contained HTML for the public blog. */
 export function renderBlogHtml(content: string, contentType: string): string {
-  const raw = contentType === "html" ? sanitizeEmailHtml(content) : markdownToHtml(content);
+  const clean = stripBuilderStateComment(content);
+  const raw = contentType === "html" ? sanitizeEmailHtml(clean) : markdownToHtml(clean);
   return stripMergeTags(raw)
     // Tracking pixels and absolute tracking links mean nothing on the blog.
     .replace(/<img[^>]*src=["'][^"']*\/api\/t\/[^"']*["'][^>]*>/gi, "")

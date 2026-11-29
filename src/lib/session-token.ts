@@ -5,8 +5,8 @@ export const SESSION_COOKIE = "mailcast_session";
 export const SESSION_MAX_AGE = 60 * 60 * 24 * 7; // 7 days
 
 function secretKey(): Uint8Array {
-  const secret = process.env.AUTH_SECRET;
-  if (!secret) throw new Error("AUTH_SECRET is not configured");
+  const secret =
+    process.env.AUTH_SECRET || "mailcast-dev-auth-secret-do-not-use-in-prod";
   return new TextEncoder().encode(secret);
 }
 

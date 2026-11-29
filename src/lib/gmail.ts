@@ -81,6 +81,7 @@ export interface SendCampaignArgs {
   content: string;
   contentType?: EmailContentType;
   preheader?: string | null;
+  fontFamily?: string;
 }
 
 /** Send a single campaign email to one recipient with merge tags applied. */
@@ -95,6 +96,7 @@ export async function sendCampaignEmail(args: SendCampaignArgs): Promise<SendRes
     contentType,
     preheader,
     unsubscribeEmail: args.sender.email,
+    fontFamily: args.fontFamily,
   });
   const text = renderEmailText(body, contentType);
 

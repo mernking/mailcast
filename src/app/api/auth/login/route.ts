@@ -44,12 +44,20 @@ export async function POST(req: NextRequest) {
     if (!userId) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
+    attempts.delete(ip);
     const token = await createSession(userId);
-    const res = NextResponse.json({ ok: true });
+    const forwardedProto = req.headers.get("x-forwarded-proto") || "";
+    const origin = req.headers.get("origin") || "";
+    const isHttps =
+      req.nextUrl.protocol === "https:" ||
+      forwardedProto.split(",")[0].trim() === "https" ||
+      origin.startsWith("https://");
+    const res = NextResponse.json({ ok: true, token });
     res.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
+      secure: isHttps,
+      sameSite: isHttps ? "none" : "lax",
+      ...(isHttps ? { partitioned: true } : {}),
       path: "/",
       maxAge: SESSION_MAX_AGE,
     });

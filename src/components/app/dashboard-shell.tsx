@@ -1,6 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { toast } from "sonner";
 import { useAppStore } from "@/hooks/use-app-store";
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
@@ -9,6 +10,18 @@ import { cn } from "@/lib/utils";
 /** Shared sidebar + topbar layout for every /dashboard route. */
 export function DashboardShell({ children }: { children: ReactNode }) {
   const collapsed = useAppStore((s) => s.sidebarCollapsed);
+
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem("mailcast_just_signed_in") === "1") {
+        sessionStorage.removeItem("mailcast_just_signed_in");
+        toast.success("Signed in to MailCast");
+      }
+    } catch {
+      /* ignore storage restrictions */
+    }
+  }, []);
+
   return (
     <div className="flex min-h-screen w-full bg-background">
       <aside

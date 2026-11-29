@@ -53,9 +53,10 @@ export interface SessionUser {
   name: string | null;
 }
 
-/** Resolve the current signed-in admin from the request cookie. */
-export async function getSessionUser(): Promise<SessionUser | null> {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+/** Resolve an admin user from a raw JWT session token (cookie or Bearer). */
+export async function getSessionUserFromToken(
+  token: string | null | undefined
+): Promise<SessionUser | null> {
   if (!token) return null;
 
   const claims = await verifySessionToken(token);
@@ -72,6 +73,12 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     email: session.user.email,
     name: session.user.name,
   };
+}
+
+/** Resolve the current signed-in admin from the request cookie. */
+export async function getSessionUser(): Promise<SessionUser | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  return getSessionUserFromToken(token);
 }
 
 /** Validate email + password. Returns the user id on success. */

@@ -141,6 +141,7 @@ export async function POST(
         content: campaign.content,
         contentType: (campaign.contentType as "markdown" | "html") ?? "markdown",
         preheader: campaign.preheader,
+        fontFamily: campaign.fontFamily,
       });
 
       if (result.ok) {

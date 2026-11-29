@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import ReactMarkdown from "react-markdown";
 import {
   ArrowLeft,
   Loader2,
@@ -16,6 +15,12 @@ import {
   Code,
   Type,
   LayoutDashboard,
+  ChevronDown,
+  ChevronUp,
+  Monitor,
+  Smartphone,
+  FlaskConical,
+  Inbox,
 } from "lucide-react";
 
 import { useFetch, apiFetch, fmtDateTime, truncate } from "../use-api";
@@ -55,12 +60,26 @@ import {
   AlertDialogAction,
   AlertDialogCancel,
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
 import { markdownToHtml } from "@/lib/markdown";
 import { Switch } from "@/components/ui/switch";
 import { RichTextEditor } from "./rich-text-editor";
 import { EmailBuilder } from "@/components/app/templates/email-builder";
+import {
+  extractBuilderDocument,
+  stripBuilderStateComment,
+} from "@/lib/email-builder";
+import { renderEmailHtml } from "@/lib/email-template";
+import type { FontFamily } from "@/lib/email-font";
 
 interface Sender {
   id: string;
@@ -128,71 +147,67 @@ interface GroupSummary {
 }
 
 const MERGE_TAGS = [
-  { label: "{{name}}", value: "{{name}}" },
   { label: "{{first_name}}", value: "{{first_name}}" },
+  { label: "{{name}}", value: "{{name}}" },
   { label: "{{email}}", value: "{{email}}" },
 ];
 
-type EditorMode = "visual" | "html" | "markdown" | "preview" | "design";
+type EditorMode = "design" | "visual" | "html" | "markdown" | "preview";
 
-/**
- * Best-effort conversion of an HTML body string to a markdown approximation.
- * Not exhaustive — covers headings, lists, strong/em, links, line breaks and
- * paragraphs. Anything unrecognized is stripped of its tags. Used when the
- * user switches from a Visual/HTML view into the Markdown editor so the
- * content carries over in a readable shape.
- */
 function htmlToMarkdown(html: string): string {
-  if (!html) return "";
-  // Normalize whitespace once, then walk through tag-based replacements.
-  let s = html
-    // Block-level boundaries first so subsequent replacements stay ordered.
+  const clean = stripBuilderStateComment(html);
+  if (!clean) return "";
+  return clean
     .replace(/<\/(h[1-6]|p|div|li|tr|blockquote)>/gi, "\n")
     .replace(/<br\s*\/?>/gi, "\n")
-    // Headings → # / ## / ### etc.
     .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, (_m, t) => `# ${stripTags(t).trim()}\n`)
     .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, (_m, t) => `## ${stripTags(t).trim()}\n`)
     .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, (_m, t) => `### ${stripTags(t).trim()}\n`)
     .replace(/<h[4-6][^>]*>([\s\S]*?)<\/h[4-6]>/gi, (_m, t) => `#### ${stripTags(t).trim()}\n`)
-    // Inline emphasis.
     .replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_m, _t, c) => `**${c.trim()}**`)
     .replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_m, _t, c) => `*${c.trim()}*`)
     .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_m, c) => `\`${c.trim()}\``)
-    // Links: [text](href)
     .replace(/<a\b[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href, text) => `[${stripTags(text).trim()}](${href})`)
-    // Images: ![alt](src)
     .replace(/<img\b[^>]*alt=["']([^"']*)["'][^>]*src=["']([^"']*)["'][^>]*\/?>/gi, (_m, alt, src) => `![${alt}](${src})`)
     .replace(/<img\b[^>]*src=["']([^"']*)["'][^>]*\/?>/gi, (_m, src) => `![](${src})`)
-    // Lists: bullets first, then numbered. <ul>/<ol> tags become newlines.
     .replace(/<ul[^>]*>/gi, "\n")
     .replace(/<\/ul>/gi, "\n")
     .replace(/<ol[^>]*>/gi, "\n")
     .replace(/<\/ol>/gi, "\n")
     .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_m, c) => `- ${c.trim()}\n`)
-    // Blockquote lines.
     .replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, (_m, c) =>
       stripTags(c).trim().split("\n").map((l: string) => `> ${l}`).join("\n") + "\n")
-    // Horizontal rules.
     .replace(/<hr\s*\/?>/gi, "\n---\n")
-    // Drop any remaining tags we haven't converted.
     .replace(/<[^>]+>/g, "")
-    // Decode a few common entities.
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    // Tidy whitespace.
     .replace(/\r\n/g, "\n")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return s;
 }
 
 function stripTags(html: string): string {
   return String(html).replace(/<[^>]+>/g, "");
+}
+
+function sampleMerge(text: string): string {
+  return (text || "")
+    .replaceAll("{{first_name}}", "Alex")
+    .replaceAll("{{name}}", "Alex Rivera")
+    .replaceAll("{{email}}", "alex@example.com");
+}
+
+function getInitialMode(campaign?: CampaignDetail | null): EditorMode {
+  if (!campaign) return "design";
+  if (campaign.contentType === "html") {
+    return extractBuilderDocument(campaign.content || "") ? "design" : "visual";
+  }
+  return "markdown";
 }
 
 export function CampaignEditor({ campaignId }: { campaignId: string }) {
@@ -201,85 +216,121 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
 
   const campaignUrl = isNew ? null : `/api/campaigns/${campaignId}`;
   const { data: campaign, loading, error } = useFetch<CampaignDetail>(campaignUrl);
-  const { data: senders } = useFetch<Sender[]>("/api/senders");
+  const { data: senders, loading: sendersLoading } = useFetch<Sender[]>("/api/senders");
   const { data: statsOverview } = useFetch<{ activeContacts: number }>("/api/stats");
   const { data: groupsData } = useFetch<GroupSummary[]>("/api/groups");
-  const groups = groupsData || [];
 
-  const [title, setTitle] = useState("");
-  const [subject, setSubject] = useState("");
-  const [preheader, setPreheader] = useState("");
-  const [content, setContent] = useState("");
-  const [contentType, setContentType] = useState<string>("html");
-  const [senderId, setSenderId] = useState("");
-  const [trackOpens, setTrackOpens] = useState(true);
-  const [trackClicks, setTrackClicks] = useState(true);
-  const [fontFamily, setFontFamily] = useState("helvetica");
-  const [published, setPublished] = useState(false);
-  const [blogExcerpt, setBlogExcerpt] = useState("");
-  const [slug, setSlug] = useState<string | null>(null);
+  if (!isNew && (loading || (!campaign && !error))) {
+    return (
+      <div className="max-w-7xl mx-auto w-full flex flex-col gap-6">
+        <Skeleton className="h-10 w-56" />
+        <Skeleton className="h-64 rounded-2xl" />
+        <Skeleton className="h-[640px] rounded-2xl" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="max-w-2xl mx-auto w-full">
+        <Alert variant="destructive">
+          <AlertTriangle />
+          <AlertTitle>Could not load campaign</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+        <Button
+          variant="ghost"
+          className="mt-4"
+          onClick={() => router.push("/dashboard/campaigns")}
+        >
+          <ArrowLeft className="size-4" /> Back to campaigns
+        </Button>
+      </div>
+    );
+  }
+
+  const editorKey = isNew ? "new" : campaign?.id || campaignId;
+
+  return (
+    <CampaignEditorInner
+      key={editorKey}
+      campaignId={campaignId}
+      isNew={isNew}
+      campaign={campaign ?? null}
+      senders={senders || []}
+      sendersLoaded={!sendersLoading}
+      activeContacts={statsOverview?.activeContacts ?? 0}
+      groups={groupsData || []}
+    />
+  );
+}
+
+function CampaignEditorInner({
+  campaignId,
+  isNew,
+  campaign,
+  senders,
+  sendersLoaded,
+  activeContacts,
+  groups,
+}: {
+  campaignId: string;
+  isNew: boolean;
+  campaign: CampaignDetail | null;
+  senders: Sender[];
+  sendersLoaded: boolean;
+  activeContacts: number;
+  groups: GroupSummary[];
+}) {
+  const router = useRouter();
+
+  const [title, setTitle] = useState(campaign?.title || "");
+  const [subject, setSubject] = useState(campaign?.subject || "");
+  const [preheader, setPreheader] = useState(campaign?.preheader || "");
+  const [content, setContent] = useState(campaign?.content || "");
+  const [contentType, setContentType] = useState<string>(
+    campaign ? (campaign.contentType === "html" ? "html" : "markdown") : "html"
+  );
+  const [selectedSenderId, setSelectedSenderId] = useState(campaign?.senderId || "");
+  const [trackOpens, setTrackOpens] = useState(campaign ? campaign.trackOpens : true);
+  const [trackClicks, setTrackClicks] = useState(campaign ? campaign.trackClicks : true);
+  const [fontFamily, setFontFamily] = useState(campaign?.fontFamily || "helvetica");
+  const [published, setPublished] = useState(campaign?.published ?? false);
+  const [blogExcerpt, setBlogExcerpt] = useState(campaign?.blogExcerpt || "");
+  const [slug, setSlug] = useState<string | null>(campaign?.slug || null);
   const [publishPrompt, setPublishPrompt] = useState<string | null>(null);
-  // Sentinel meaning "all active contacts" (targetGroupId = null).
-  const [targetGroupId, setTargetGroupId] = useState<string>("__all__");
-  const [hydrated, setHydrated] = useState(false);
+  const [targetGroupId, setTargetGroupId] = useState<string>(
+    campaign?.targetGroupId || "__all__"
+  );
 
+  const [setupCollapsed, setSetupCollapsed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendDialogOpen, setSendDialogOpen] = useState(false);
-  const [mode, setMode] = useState<EditorMode>("visual");
+  const [testDialogOpen, setTestDialogOpen] = useState(false);
+  const [testEmailTo, setTestEmailTo] = useState("");
+  const [sendingTest, setSendingTest] = useState(false);
+
+  const [mode, setMode] = useState<EditorMode>(() => getInitialMode(campaign));
+  const subjectInputRef = useRef<HTMLInputElement>(null);
   const htmlTextareaRef = useRef<HTMLTextAreaElement>(null);
   const mdTextareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Populate fields when the campaign loads (or when switching to "new").
-  useEffect(() => {
-    if (campaign) {
-      setTitle(campaign.title || "");
-      setSubject(campaign.subject || "");
-      setPreheader(campaign.preheader || "");
-      setContent(campaign.content || "");
-      setSenderId(campaign.senderId || "");
-      setTrackOpens(campaign.trackOpens);
-      setTrackClicks(campaign.trackClicks);
-      setFontFamily(campaign.fontFamily || "helvetica");
-      setPublished(campaign.published);
-      setBlogExcerpt(campaign.blogExcerpt || "");
-      setSlug(campaign.slug || null);
-      const ct = campaign.contentType === "html" ? "html" : "markdown";
-      setContentType(ct);
-      setTargetGroupId(campaign.targetGroupId || "__all__");
-      // Default to the matching editor view for the loaded content type.
-      setMode(ct === "html" ? "visual" : "markdown");
-    } else if (isNew) {
-      setTitle("");
-      setSubject("");
-      setPreheader("");
-      setContent("");
-      setContentType("html");
-      setMode("visual");
-      setSenderId("");
-      setTrackOpens(true);
-      setTrackClicks(true);
-      setFontFamily("helvetica");
-      setPublished(false);
-      setBlogExcerpt("");
-      setSlug(null);
-      setTargetGroupId("__all__");
-    }
-    setHydrated(true);
-  }, [campaign, isNew]);
+  // Derive default sender for new campaigns without a side-effect setState
+  const senderId =
+    selectedSenderId ||
+    (isNew && senders.length > 0
+      ? (senders.find((s) => s.verified) || senders[0]).id
+      : "");
+  const setSenderId = setSelectedSenderId;
 
-  // Stats panel — only relevant when the campaign has been (or is being) sent.
   const liveStatus = campaign?.status;
   const statsUrl =
     !isNew && (liveStatus === "sent" || liveStatus === "sending")
       ? `/api/campaigns/${campaignId}/stats`
       : null;
-  const {
-    data: stats,
-    refetch: refetchStats,
-  } = useFetch<CampaignStats>(statsUrl);
+  const { data: stats, refetch: refetchStats } = useFetch<CampaignStats>(statsUrl);
 
-  // While the campaign is actively sending, poll stats every 3 seconds.
   useEffect(() => {
     if (liveStatus !== "sending") return;
     const t = setInterval(() => {
@@ -289,27 +340,47 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
   }, [liveStatus, refetchStats]);
 
   const canEdit =
-    !campaign ||
-    campaign.status === "draft" ||
-    campaign.status === "failed";
+    !campaign || campaign.status === "draft" || campaign.status === "failed";
 
-  /**
-   * Insert a merge tag at the cursor of whichever textarea is currently the
-   * active editor (HTML or Markdown). For the Visual editor we rely on the
-   * contentEditable's own selection and execCommand("insertText").
-   */
+  const handleBuilderHtml = useCallback((html: string) => {
+    setContent(html);
+    setContentType("html");
+  }, []);
+
+  const handleBuilderFontChange = useCallback((font: FontFamily) => {
+    setFontFamily(font);
+  }, []);
+
+  const insertSubjectMergeTag = (tag: string) => {
+    const el = subjectInputRef.current;
+    if (!el) {
+      setSubject((s) => s + tag);
+      return;
+    }
+    const start = el.selectionStart ?? subject.length;
+    const end = el.selectionEnd ?? subject.length;
+    const next = subject.slice(0, start) + tag + subject.slice(end);
+    setSubject(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + tag.length;
+      el.setSelectionRange(pos, pos);
+    });
+  };
+
   const insertMergeTagTextarea = (
     ref: React.RefObject<HTMLTextAreaElement | null>,
     tag: string
   ) => {
     const el = ref.current;
+    const current = stripBuilderStateComment(content);
     if (!el) {
-      setContent((c) => c + tag);
+      setContent(current + tag);
       return;
     }
-    const start = el.selectionStart ?? content.length;
-    const end = el.selectionEnd ?? content.length;
-    const next = content.slice(0, start) + tag + content.slice(end);
+    const start = el.selectionStart ?? current.length;
+    const end = el.selectionEnd ?? current.length;
+    const next = current.slice(0, start) + tag + current.slice(end);
     setContent(next);
     requestAnimationFrame(() => {
       el.focus();
@@ -324,44 +395,33 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
     } else if (mode === "markdown") {
       insertMergeTagTextarea(mdTextareaRef, tag);
     } else if (mode === "visual") {
-      // For the contentEditable editor: try execCommand("insertText"),
-      // which preserves the caret position. Fallback: append to content.
       try {
         const ok = document.execCommand("insertText", false, tag);
         if (ok) return;
       } catch {
         /* fall through */
       }
-      setContent((c) => c + tag);
+      setContent((c) => stripBuilderStateComment(c) + tag);
     }
   };
 
-  /**
-   * Handle mode switches. When moving between HTML and Markdown formats we
-   * convert the underlying `content` so nothing is lost. Visual ↔ HTML is
-   * a pure view change (both edit the same HTML string).
-   */
   const handleModeChange = (next: string) => {
     const nextMode = next as EditorMode;
     if (nextMode === mode) return;
 
-    if (nextMode === "visual" || nextMode === "html") {
-      // Target is HTML.
+    if (nextMode === "design" || nextMode === "visual" || nextMode === "html") {
       if (contentType === "markdown") {
         const html = markdownToHtml(content);
         setContent(html);
         setContentType("html");
       }
-      // If already html, nothing to convert — just switch view.
     } else if (nextMode === "markdown") {
       if (contentType === "html") {
         const md = htmlToMarkdown(content);
         setContent(md);
         setContentType("markdown");
       }
-      // If already markdown, nothing to convert.
     }
-    // "preview" never converts — it reads content as-is.
     setMode(nextMode);
   };
 
@@ -402,12 +462,39 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
     }
   };
 
+  const handleSendTest = async () => {
+    if (!senderId) return toast.error("Pick a sender first.");
+    if (!subject.trim()) return toast.error("Add a subject first.");
+    if (!content.trim()) return toast.error("Add some email content first.");
+    if (!testEmailTo.trim()) return toast.error("Enter a recipient email address.");
+
+    setSendingTest(true);
+    try {
+      await apiFetch("/api/campaigns/test", {
+        method: "POST",
+        body: JSON.stringify({
+          senderId,
+          to: testEmailTo.trim(),
+          subject: subject.trim(),
+          preheader: preheader.trim() || null,
+          content,
+          contentType,
+          fontFamily,
+        }),
+      });
+      toast.success(`Test email sent to ${testEmailTo.trim()}`);
+      setTestDialogOpen(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not send test email");
+    } finally {
+      setSendingTest(false);
+    }
+  };
+
   const handleSend = async () => {
     setSendDialogOpen(false);
     setSending(true);
     try {
-      // Persist the current editor state so a new or edited campaign sends
-      // exactly what the user sees, rather than stale database content.
       const { method, url } = getPersistRequest(isNew, campaignId);
       const saved = await apiFetch<CampaignDetail>(url, {
         method,
@@ -429,7 +516,6 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
       } else {
         toast.success(message, { description: result.warning });
       }
-      // Ask whether to publish this newsletter to the public blog.
       setPublishPrompt(savedId);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Broadcast failed");
@@ -459,49 +545,17 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="max-w-4xl mx-auto w-full flex flex-col gap-6">
-        <Skeleton className="h-9 w-40" />
-        <Skeleton className="h-72 rounded-2xl" />
-        <Skeleton className="h-64 rounded-2xl" />
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="max-w-2xl mx-auto w-full">
-        <Alert variant="destructive">
-          <AlertTriangle />
-          <AlertTitle>Could not load campaign</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-        <Button
-          variant="ghost"
-          className="mt-4"
-          onClick={() => router.push("/dashboard/campaigns")}
-        >
-          <ArrowLeft className="size-4" /> Back to campaigns
-        </Button>
-      </div>
-    );
-  }
-
-  const senderList = senders || [];
-  const activeContacts = statsOverview?.activeContacts ?? 0;
+  const senderList = senders;
+  const selectedSender = senderList.find((s) => s.id === senderId) || null;
   const isSending = liveStatus === "sending";
   const isSent = liveStatus === "sent";
   const showStatsPanel = !isNew && (isSending || isSent) && !!stats;
 
-  // The selected target group, if any (null means "all active contacts").
   const targetGroupSelected =
     targetGroupId && targetGroupId !== "__all__"
       ? groups.find((g) => g.id === targetGroupId) || null
       : null;
 
-  // Disable Send if there's nobody to send to. When a group is selected,
-  // we rely on its contactCount; otherwise we use the all-active count.
   const recipientCount = targetGroupSelected
     ? targetGroupSelected.contactCount
     : activeContacts;
@@ -516,7 +570,6 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
     isSent ||
     sending;
 
-  // Explain why Send is unavailable so a grayed-out button isn't a mystery.
   const sendDisabledReason = sending
     ? "Sending in progress."
     : !senderId
@@ -533,22 +586,78 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
                 ? "This campaign has already been sent."
                 : null;
 
+  const cleanEditableHtml = stripBuilderStateComment(content);
+
   return (
-    <div className="max-w-4xl mx-auto w-full flex flex-col gap-6">
-      <div className="flex items-center justify-between gap-3">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="rounded-full"
-          onClick={() => router.push("/dashboard/campaigns")}
-        >
-          <ArrowLeft className="size-4" /> All campaigns
-        </Button>
-        {campaign && (
-          <div className="flex items-center gap-2">
-            <StatusBadge status={campaign.status} />
+    <div className="max-w-7xl mx-auto w-full flex flex-col gap-5 pb-10">
+      {/* Studio Top Bar */}
+      <div className="sticky top-0 z-20 -mx-2 px-2 py-2.5 bg-background/95 backdrop-blur border-b flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="rounded-full shrink-0"
+            onClick={() => router.push("/dashboard/campaigns")}
+          >
+            <ArrowLeft className="size-4" /> Campaigns
+          </Button>
+          <div className="h-4 w-px bg-border hidden sm:block" />
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="font-serif text-lg text-foreground truncate max-w-[260px]">
+              {title.trim() || (isNew ? "Untitled campaign" : "Campaign")}
+            </span>
+            {campaign && <StatusBadge status={campaign.status} />}
           </div>
-        )}
+          <span className="hidden md:inline text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+            ·{" "}
+            {targetGroupSelected
+              ? `${targetGroupSelected.name} (~${targetGroupSelected.contactCount})`
+              : `${activeContacts} active contacts`}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="rounded-full whitespace-nowrap"
+            onClick={() => {
+              if (!testEmailTo && selectedSender) setTestEmailTo(selectedSender.email);
+              setTestDialogOpen(true);
+            }}
+            disabled={!senderId || !content.trim() || !subject.trim()}
+          >
+            <FlaskConical className="size-3.5" /> Send test
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-full whitespace-nowrap"
+            onClick={handleSave}
+            disabled={saving || !canEdit}
+          >
+            {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+            Save draft
+          </Button>
+          <Button
+            size="sm"
+            className="rounded-full whitespace-nowrap"
+            disabled={sendDisabled || sending}
+            onClick={() => setSendDialogOpen(true)}
+            title={sendDisabledReason || undefined}
+          >
+            {sending ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin" /> Sending…
+              </>
+            ) : (
+              <>
+                <Send className="size-3.5" /> Send broadcast
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       {/* Stats panel — visible once sending/sent */}
@@ -557,7 +666,7 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
       ) : null}
 
       {/* Sender warning */}
-      {senderList.length === 0 && (
+      {sendersLoaded && senderList.length === 0 && (
         <Alert>
           <MailWarning />
           <AlertTitle>No sender connected</AlertTitle>
@@ -575,7 +684,7 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
       )}
 
       {/* No recipients warning */}
-      {noRecipients && hydrated && (
+      {noRecipients && (
         <Alert>
           <MailWarning />
           <AlertTitle>
@@ -598,201 +707,296 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
         </Alert>
       )}
 
-      {/* Header fields */}
-      <div className="bg-card border rounded-2xl p-5 flex flex-col gap-4">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="campaign-title" className="text-xs uppercase tracking-wide text-muted-foreground">
-            Title
-          </Label>
-          <Input
-            id="campaign-title"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Q1 product update"
-            disabled={!canEdit}
-          />
-        </div>
-        <div className="grid sm:grid-cols-2 gap-4">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="campaign-subject" className="text-xs uppercase tracking-wide text-muted-foreground">
-              Subject
-            </Label>
-            <Input
-              id="campaign-subject"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              placeholder="What we shipped this month"
-              disabled={!canEdit}
-            />
+      {/* Campaign Setup & Envelope Form */}
+      <div className="bg-card border rounded-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b bg-muted/20">
+          <div className="flex items-center gap-3 min-w-0">
+            <h2 className="font-serif text-lg text-foreground">Campaign setup</h2>
+            {setupCollapsed && (
+              <span className="text-xs text-muted-foreground truncate">
+                {subject || "No subject"} ·{" "}
+                {selectedSender
+                  ? `${selectedSender.fromName} <${selectedSender.email}>`
+                  : "No sender"}
+              </span>
+            )}
           </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="campaign-preheader" className="text-xs uppercase tracking-wide text-muted-foreground">
-              Preheader
-            </Label>
-            <Input
-              id="campaign-preheader"
-              value={preheader}
-              onChange={(e) => setPreheader(e.target.value)}
-              placeholder="A quick peek inside this email"
-              disabled={!canEdit}
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Shown in inbox preview next to the subject.
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="campaign-sender" className="text-xs uppercase tracking-wide text-muted-foreground">
-            Sender
-          </Label>
-          <Select
-            value={senderId}
-            onValueChange={setSenderId}
-            disabled={!canEdit || senderList.length === 0}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 text-xs gap-1 text-muted-foreground"
+            onClick={() => setSetupCollapsed((v) => !v)}
           >
-            <SelectTrigger id="campaign-sender" className="w-full">
-              <SelectValue placeholder={senderList.length === 0 ? "No senders added" : "Pick a sender"} />
-            </SelectTrigger>
-            <SelectContent>
-              {senderList.map((s) => (
-                <SelectItem key={s.id} value={s.id}>
-                  {s.fromName} &lt;{s.email}&gt;{!s.verified ? " · Not verified" : ""}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            {setupCollapsed ? (
+              <>
+                Expand setup <ChevronDown className="size-3.5" />
+              </>
+            ) : (
+              <>
+                Collapse <ChevronUp className="size-3.5" />
+              </>
+            )}
+          </Button>
         </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="campaign-recipients" className="text-xs uppercase tracking-wide text-muted-foreground">
-            Recipients
-          </Label>
-          <Select
-            value={targetGroupId}
-            onValueChange={setTargetGroupId}
-            disabled={!canEdit}
-          >
-            <SelectTrigger id="campaign-recipients" className="w-full">
-              <SelectValue placeholder="All active contacts" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__">
-                All active contacts{activeContacts > 0 ? ` (${activeContacts})` : ""}
-              </SelectItem>
-              {groups.length > 0 && (
-                <>
-                  <SelectGroup>
-                    <SelectLabel>Groups</SelectLabel>
-                    {groups.map((g) => (
-                      <SelectItem key={g.id} value={g.id}>
-                        <span className="inline-flex items-center gap-2">
-                          <span
-                            className="size-2 rounded-full"
-                            style={{ backgroundColor: g.color }}
-                            aria-hidden
-                          />
-                          {g.name}
-                          {g.contactCount > 0 && (
-                            <span className="text-muted-foreground">
-                              (~{g.contactCount})
+
+        {!setupCollapsed && (
+          <div className="p-5 grid gap-6 lg:grid-cols-[1.35fr_1fr]">
+            {/* Left Column: Details, Audience, Envelope */}
+            <div className="flex flex-col gap-4">
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="campaign-title" className="text-xs font-medium text-muted-foreground">
+                    Campaign title (internal)
+                  </Label>
+                  <Input
+                    id="campaign-title"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Q1 product update"
+                    disabled={!canEdit}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="campaign-sender" className="text-xs font-medium text-muted-foreground">
+                    From (Gmail sender)
+                  </Label>
+                  <Select
+                    value={senderId}
+                    onValueChange={setSenderId}
+                    disabled={!canEdit || senderList.length === 0}
+                  >
+                    <SelectTrigger id="campaign-sender" className="w-full">
+                      <SelectValue
+                        placeholder={senderList.length === 0 ? "No senders added" : "Pick a sender"}
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {senderList.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {s.fromName} &lt;{s.email}&gt;{!s.verified ? " · Not verified" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="campaign-recipients" className="text-xs font-medium text-muted-foreground">
+                  To (Recipients)
+                </Label>
+                <Select
+                  value={targetGroupId}
+                  onValueChange={setTargetGroupId}
+                  disabled={!canEdit}
+                >
+                  <SelectTrigger id="campaign-recipients" className="w-full">
+                    <SelectValue placeholder="All active contacts" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all__">
+                      All active contacts{activeContacts > 0 ? ` (${activeContacts})` : ""}
+                    </SelectItem>
+                    {groups.length > 0 && (
+                      <SelectGroup>
+                        <SelectLabel>Groups</SelectLabel>
+                        {groups.map((g) => (
+                          <SelectItem key={g.id} value={g.id}>
+                            <span className="inline-flex items-center gap-2">
+                              <span
+                                className="size-2 rounded-full"
+                                style={{ backgroundColor: g.color }}
+                                aria-hidden
+                              />
+                              {g.name}
+                              {g.contactCount > 0 && (
+                                <span className="text-muted-foreground">
+                                  (~{g.contactCount})
+                                </span>
+                              )}
                             </span>
-                          )}
-                        </span>
-                      </SelectItem>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="campaign-subject" className="text-xs font-medium text-muted-foreground">
+                    Subject line
+                  </Label>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    {subject.length} chars
+                  </span>
+                </div>
+                <Input
+                  ref={subjectInputRef}
+                  id="campaign-subject"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="What we shipped this month, {{first_name}}"
+                  disabled={!canEdit}
+                />
+                {canEdit && (
+                  <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                    <span className="text-[11px] text-muted-foreground">Personalize:</span>
+                    {MERGE_TAGS.map((t) => (
+                      <button
+                        key={t.value}
+                        type="button"
+                        onClick={() => insertSubjectMergeTag(t.value)}
+                        className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-muted"
+                      >
+                        {t.label}
+                      </button>
                     ))}
-                  </SelectGroup>
-                </>
-              )}
-            </SelectContent>
-          </Select>
-          <p className="text-[11px] text-muted-foreground">
-            Restrict the broadcast to a contact group, or send to every active contact.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-6 pt-1 items-center">
-          <label className="flex items-center gap-2 text-sm text-foreground">
-            <Switch
-              checked={trackOpens}
-              onCheckedChange={setTrackOpens}
-              disabled={!canEdit}
-              aria-label="Track opens"
-            />
-            Track opens
-          </label>
-          <label className="flex items-center gap-2 text-sm text-foreground">
-            <Switch
-              checked={trackClicks}
-              onCheckedChange={setTrackClicks}
-              disabled={!canEdit}
-              aria-label="Track clicks"
-            />
-            Track clicks
-          </label>
-          <div className="flex items-center gap-2 text-sm text-foreground">
-            <span>Font:</span>
-            <Select
-              value={fontFamily}
-              onValueChange={setFontFamily}
-              disabled={!canEdit}
-            >
-              <SelectTrigger className="w-[160px]">
-                <SelectValue placeholder="Font" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="helvetica">Helvetica</SelectItem>
-                <SelectItem value="arial">Arial</SelectItem>
-                <SelectItem value="verdana">Verdana</SelectItem>
-                <SelectItem value="georgia">Georgia</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-        <div className="flex flex-col gap-2 border-t pt-4">
-          <label className="flex items-center gap-2 text-sm text-foreground">
-            <Switch
-              checked={published}
-              onCheckedChange={(v) => void setBlogPublication(v)}
-              disabled={!canEdit || isNew}
-              aria-label="Publish to blog"
-            />
-            Public on blog
-          </label>
-          <p className="text-[11px] text-muted-foreground">
-            {published && slug
-              ? `Public at /blog/${slug}. Turn this off to keep the newsletter private to its recipients.`
-              : "Off by default. Published newsletters are readable by anyone on /blog."}
-          </p>
-          {published && (
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="blog-excerpt">Blog excerpt</Label>
-              <Textarea
-                id="blog-excerpt"
-                value={blogExcerpt}
-                onChange={(e) => setBlogExcerpt(e.target.value)}
-                placeholder="Short summary shown on the blog index"
-                className="min-h-[70px]"
-                disabled={!canEdit}
-              />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="campaign-preheader" className="text-xs font-medium text-muted-foreground">
+                    Preview text (Preheader)
+                  </Label>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    {preheader.length} / 140
+                  </span>
+                </div>
+                <Input
+                  id="campaign-preheader"
+                  value={preheader}
+                  onChange={(e) => setPreheader(e.target.value)}
+                  placeholder="A quick peek shown next to the subject in Gmail"
+                  disabled={!canEdit}
+                />
+              </div>
             </div>
-          )}
-        </div>
+
+            {/* Right Column: Live Inbox Preview + Tracking & Publishing */}
+            <div className="flex flex-col gap-4">
+              {/* Live Inbox Preview */}
+              <div className="rounded-xl border bg-muted/25 p-4 flex flex-col gap-2.5">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <Inbox className="size-3.5" /> Inbox preview
+                  </span>
+                  <span>Just now</span>
+                </div>
+                <div className="rounded-lg border bg-card px-3.5 py-3 flex flex-col gap-0.5">
+                  <div className="text-xs font-semibold text-foreground truncate">
+                    {selectedSender?.fromName || "Your Newsletter Name"}
+                  </div>
+                  <div className="text-sm font-medium text-foreground truncate">
+                    {sampleMerge(subject) || "Your email subject line"}
+                  </div>
+                  <div className="text-xs text-muted-foreground truncate">
+                    {sampleMerge(preheader) ||
+                      "Preview text appears here next to the subject line in most inboxes..."}
+                  </div>
+                </div>
+              </div>
+
+              {/* Tracking, Font & Blog Options */}
+              <div className="rounded-xl border p-4 flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+                    <Switch
+                      checked={trackOpens}
+                      onCheckedChange={setTrackOpens}
+                      disabled={!canEdit}
+                      aria-label="Track opens"
+                    />
+                    Track opens
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+                    <Switch
+                      checked={trackClicks}
+                      onCheckedChange={setTrackClicks}
+                      disabled={!canEdit}
+                      aria-label="Track clicks"
+                    />
+                    Track clicks
+                  </label>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-muted-foreground">Font</span>
+                    <Select
+                      value={fontFamily}
+                      onValueChange={setFontFamily}
+                      disabled={!canEdit}
+                    >
+                      <SelectTrigger className="h-8 w-[124px] text-xs">
+                        <SelectValue placeholder="Font" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="helvetica">Helvetica</SelectItem>
+                        <SelectItem value="arial">Arial</SelectItem>
+                        <SelectItem value="verdana">Verdana</SelectItem>
+                        <SelectItem value="georgia">Georgia</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="border-t pt-3 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+                      <Switch
+                        checked={published}
+                        onCheckedChange={(v) => void setBlogPublication(v)}
+                        disabled={!canEdit || isNew}
+                        aria-label="Publish to blog"
+                      />
+                      Publish to public blog
+                    </label>
+                    {isNew && (
+                      <span className="text-[11px] text-muted-foreground">
+                        Save draft first
+                      </span>
+                    )}
+                  </div>
+                  {published && slug && (
+                    <p className="text-[11px] text-muted-foreground">
+                      Live at <span className="font-mono">/blog/{slug}</span>
+                    </p>
+                  )}
+                  {published && (
+                    <Textarea
+                      id="blog-excerpt"
+                      value={blogExcerpt}
+                      onChange={(e) => setBlogExcerpt(e.target.value)}
+                      placeholder="Short summary shown on /blog"
+                      className="min-h-[60px] text-xs"
+                      disabled={!canEdit}
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Body: Visual / HTML / Markdown / Preview */}
-      <div className="bg-card border rounded-2xl p-5 flex flex-col gap-4">
+      {/* Email Content Studio */}
+      <div className="bg-card border rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
         <Tabs value={mode} onValueChange={handleModeChange}>
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div>
-              <h3 className="font-serif text-lg text-foreground">Body</h3>
+              <h3 className="font-serif text-lg text-foreground">Email Designer</h3>
               <p className="text-xs text-muted-foreground">
-                Write visually, hand-edit HTML, or use Markdown. Use merge tags to personalize per recipient.
+                Build visually with blocks and theme styles, write with rich text, or edit HTML / Markdown directly.
               </p>
             </div>
             <TabsList className="flex-wrap h-auto">
               <TabsTrigger value="design" disabled={!canEdit} className="gap-1.5">
-                <LayoutDashboard className="size-3.5" /> Design
+                <LayoutDashboard className="size-3.5" /> Design Studio
               </TabsTrigger>
               <TabsTrigger value="visual" disabled={!canEdit} className="gap-1.5">
-                <PencilLine className="size-3.5" /> Visual
+                <PencilLine className="size-3.5" /> Rich Text
               </TabsTrigger>
               <TabsTrigger value="html" disabled={!canEdit} className="gap-1.5">
                 <Code className="size-3.5" /> HTML
@@ -801,32 +1005,20 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
                 <Type className="size-3.5" /> Markdown
               </TabsTrigger>
               <TabsTrigger value="preview" className="gap-1.5">
-                <Eye className="size-3.5" /> Preview
+                <Eye className="size-3.5" /> Inbox Preview
               </TabsTrigger>
             </TabsList>
           </div>
 
-          {/* GrapesJS/MJML Design */}
+          {/* 3-Pane Mailchimp/Mailcheap-style Visual Email & Style Builder */}
           <TabsContent value="design" className="mt-4">
-            <div className="flex flex-col gap-3">
-              {canEdit && (
-                <Alert className="border-border/50 bg-muted/30">
-                  <AlertTitle>Drag & Drop Email Builder</AlertTitle>
-                  <AlertDescription>
-                    Build responsive emails visually with GrapesJS & MJML. Content syncs to HTML mode automatically.
-                    Use merge tags (\u007B\u007Bname\u007D\u007D, \u007B\u007Bemail\u007D\u007D) in text blocks for personalization.
-                  </AlertDescription>
-                </Alert>
-              )}
-              <EmailBuilder
-                templateId={campaign?.id ? undefined : undefined}
-                onHtml={(html) => {
-                  setContent(html);
-                  setContentType("html");
-                  setMode("html");
-                }}
-              />
-            </div>
+            <EmailBuilder
+              initialHtml={content}
+              fontFamily={fontFamily}
+              disabled={!canEdit}
+              onHtml={handleBuilderHtml}
+              onThemeFontChange={handleBuilderFontChange}
+            />
           </TabsContent>
 
           {/* Visual WYSIWYG */}
@@ -840,7 +1032,7 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="rounded-full font-mono text-xs"
+                      className="rounded-md font-mono text-xs"
                       onClick={() => insertMergeTag(t.value)}
                     >
                       {t.label}
@@ -849,7 +1041,7 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
                 </div>
               )}
               <RichTextEditor
-                value={content}
+                value={cleanEditableHtml}
                 onChange={setContent}
                 disabled={!canEdit || contentType !== "html"}
               />
@@ -867,7 +1059,7 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="rounded-full font-mono text-xs"
+                      className="rounded-md font-mono text-xs"
                       onClick={() => insertMergeTag(t.value)}
                     >
                       {t.label}
@@ -877,10 +1069,10 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
               )}
               <Textarea
                 ref={htmlTextareaRef}
-                value={content}
+                value={cleanEditableHtml}
                 onChange={(e) => setContent(e.target.value)}
                 placeholder={"<h1>Hello {{first_name}}</h1>\n<p>Here is what we shipped this month...</p>"}
-                className="min-h-[320px] font-mono text-sm rounded-lg"
+                className="min-h-[380px] font-mono text-sm rounded-lg"
                 disabled={!canEdit}
                 spellCheck={false}
               />
@@ -898,7 +1090,7 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="rounded-full font-mono text-xs"
+                      className="rounded-md font-mono text-xs"
                       onClick={() => insertMergeTag(t.value)}
                     >
                       {t.label}
@@ -911,212 +1103,226 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
                 placeholder={"# Hello {{first_name}},\n\nHere's what's new this month..."}
-                className="min-h-[320px] font-mono text-sm rounded-lg"
+                className="min-h-[380px] font-mono text-sm rounded-lg"
                 disabled={!canEdit}
               />
             </div>
           </TabsContent>
 
-          {/* Preview */}
+          {/* True rendered email preview */}
           <TabsContent value="preview" className="mt-4">
             <EmailPreview
               subject={subject}
               preheader={preheader}
               content={content}
               contentType={contentType}
-              fromName={
-                senderList.find((s) => s.id === senderId)?.fromName || "Your newsletter"
-              }
+              fontFamily={fontFamily}
+              fromName={selectedSender?.fromName || "Your newsletter"}
+              fromEmail={selectedSender?.email || "you@gmail.com"}
             />
           </TabsContent>
         </Tabs>
       </div>
 
-      {/* Footer actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-6">
-        <div className="text-sm text-muted-foreground">
-          {targetGroupSelected ? (
-            <>
-              Will send to{" "}
-              <span className="font-medium text-foreground">
-                ~{targetGroupSelected.contactCount}
-              </span>{" "}
-              contacts in{" "}
-              <span className="font-medium text-foreground">
-                {targetGroupSelected.name}
-              </span>
-              .
-            </>
-          ) : (
-            <>
-              Will send to{" "}
-              <span className="font-medium text-foreground">
-                {activeContacts}
-              </span>{" "}
-              active contacts.
-            </>
-          )}
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              className="rounded-full"
-              onClick={handleSave}
-              disabled={saving || !canEdit}
-            >
-              {saving ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Save className="size-4" />
-              )}
-              Save draft
-            </Button>
+      {/* Footer status note */}
+      {sendDisabledReason && (
+        <p className="text-xs text-muted-foreground text-right">
+          {sendDisabledReason}
+        </p>
+      )}
 
-            <AlertDialog open={sendDialogOpen} onOpenChange={setSendDialogOpen}>
-              <Button
-                className="rounded-full"
-                disabled={sendDisabled || sending}
-                onClick={() => setSendDialogOpen(true)}
-              >
-                {sending ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" /> Sending…
-                  </>
-                ) : (
-                  <>
-                    <Send className="size-4" /> Send broadcast
-                  </>
-                )}
-              </Button>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>
-                    {targetGroupSelected
-                      ? `Send to ~${targetGroupSelected.contactCount} contacts in ${targetGroupSelected.name} now?`
-                      : `Send to ${activeContacts} recipients now?`}
-                  </AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {targetGroupSelected
-                      ? `This will send the email from your Gmail account to every contact in ${targetGroupSelected.name}. This action cannot be undone.`
-                      : "This will send the email from your Gmail account to every active contact. This action cannot be undone."}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel disabled={sending}>Cancel</AlertDialogCancel>
-                  <AlertDialogAction
-                    onClick={(e) => {
-                      e.preventDefault();
-                      handleSend();
-                    }}
-                    disabled={sending}
-                  >
-                    {sending ? <Loader2 className="size-4 animate-spin" /> : "Send now"}
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-
-            <AlertDialog
-              open={!!publishPrompt}
-              onOpenChange={(open) => !open && setPublishPrompt(null)}
+      {/* Send Broadcast Confirmation Dialog */}
+      <AlertDialog open={sendDialogOpen} onOpenChange={setSendDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {targetGroupSelected
+                ? `Send to ~${targetGroupSelected.contactCount} contacts in ${targetGroupSelected.name} now?`
+                : `Send to ${activeContacts} recipients now?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {targetGroupSelected
+                ? `This will send the email from your Gmail account to every contact in ${targetGroupSelected.name}. This action cannot be undone.`
+                : "This will send the email from your Gmail account to every active contact. This action cannot be undone."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={sending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                handleSend();
+              }}
+              disabled={sending}
             >
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Publish this newsletter to the blog?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    Anyone will be able to read it at /blog. Leave it off to keep it
-                    private to the recipients who received the email. You can change
-                    this later in the campaign settings.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogAction
-                    onClick={() => setPublishPrompt(null)}
-                  >
-                    Keep private
-                  </AlertDialogAction>
-                  <AlertDialogAction
-                    onClick={() => {
-                      const id = publishPrompt;
-                      setPublishPrompt(null);
-                      if (id) void setBlogPublication(true, id);
-                    }}
-                  >
-                    Publish to blog
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+              {sending ? <Loader2 className="size-4 animate-spin" /> : "Send now"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Send Test Email Dialog */}
+      <Dialog open={testDialogOpen} onOpenChange={setTestDialogOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Send a test email</DialogTitle>
+            <DialogDescription>
+              Preview this campaign in your real inbox before broadcasting to subscribers.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="test-email-to" className="text-xs">
+              Recipient email
+            </Label>
+            <Input
+              id="test-email-to"
+              type="email"
+              value={testEmailTo}
+              onChange={(e) => setTestEmailTo(e.target.value)}
+              placeholder="you@example.com"
+            />
           </div>
-          {sendDisabledReason && (
-            <p className="text-xs text-muted-foreground text-right">
-              {sendDisabledReason}
-            </p>
-          )}
-        </div>
-      </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setTestDialogOpen(false)}
+              disabled={sendingTest}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void handleSendTest()}
+              disabled={sendingTest}
+            >
+              {sendingTest ? <Loader2 className="size-4 animate-spin" /> : "Send test"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Post-Send Blog Publish Prompt */}
+      <AlertDialog
+        open={!!publishPrompt}
+        onOpenChange={(open) => !open && setPublishPrompt(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Publish this newsletter to the blog?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Anyone will be able to read it at /blog. Leave it off to keep it private to the
+              recipients who received the email. You can change this later in the campaign
+              settings.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction onClick={() => setPublishPrompt(null)}>
+              Keep private
+            </AlertDialogAction>
+            <AlertDialogAction
+              onClick={() => {
+                const id = publishPrompt;
+                setPublishPrompt(null);
+                if (id) void setBlogPublication(true, id);
+              }}
+            >
+              Publish to blog
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
-
-const PREVIEW_ARTICLE_CLASS = cn(
-  "text-[15px] leading-relaxed text-foreground",
-  "[&_h1]:font-serif [&_h1]:text-2xl [&_h1]:font-semibold [&_h1]:mt-2 [&_h1]:mb-3",
-  "[&_h2]:font-serif [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:mt-5 [&_h2]:mb-2",
-  "[&_h3]:font-semibold [&_h3]:text-base [&_h3]:mt-4 [&_h3]:mb-2",
-  "[&_p]:my-3",
-  "[&_a]:underline [&_a]:font-medium",
-  "[&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-3",
-  "[&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-3",
-  "[&_li]:my-1",
-  "[&_blockquote]:border-l-[3px] [&_blockquote]:border-border [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_blockquote]:italic",
-  "[&_code]:bg-muted [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_code]:text-[13px] [&_code]:font-mono",
-  "[&_hr]:my-5 [&_hr]:border-border",
-  "[&_img]:max-w-full [&_img]:rounded-lg [&_img]:my-3",
-  "[&_strong]:font-semibold"
-);
 
 function EmailPreview({
   subject,
   preheader,
   content,
   contentType,
+  fontFamily,
   fromName,
+  fromEmail,
 }: {
   subject: string;
   preheader: string;
   content: string;
   contentType: string;
+  fontFamily: string;
   fromName: string;
+  fromEmail: string;
 }) {
+  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
+
+  const renderedDocument = useMemo(() => {
+    if (!content.trim()) return "";
+    const personalized = sampleMerge(content);
+    return renderEmailHtml(personalized, {
+      contentType: contentType === "html" ? "html" : "markdown",
+      preheader: sampleMerge(preheader),
+      unsubscribeEmail: fromEmail,
+      fontFamily,
+    });
+  }, [content, contentType, preheader, fromEmail, fontFamily]);
+
   if (!content.trim()) {
     return (
       <div className="border rounded-2xl p-10 text-center text-sm text-muted-foreground bg-muted/40">
-        Nothing to preview yet. Start writing in the Visual, HTML, or Markdown tab.
+        Nothing to preview yet. Start designing in the Design Studio, Rich Text, HTML, or
+        Markdown tab.
       </div>
     );
   }
+
   return (
-    <div className="mx-auto max-w-2xl bg-card border rounded-2xl p-8 shadow-sm">
-      <div className="border-b pb-3 mb-4">
-        <div className="text-xs text-muted-foreground uppercase tracking-wide">
-          From {fromName}
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 px-4 py-2.5">
+        <div className="min-w-0">
+          <div className="text-xs text-muted-foreground truncate">
+            From <span className="font-medium text-foreground">{fromName}</span> &lt;{fromEmail}&gt;
+          </div>
+          <div className="text-sm font-semibold text-foreground truncate">
+            {sampleMerge(subject) || "(no subject)"}
+          </div>
         </div>
-        <div className="font-serif text-xl text-foreground mt-1">
-          {subject || "(no subject)"}
+        <div className="flex items-center rounded-lg border bg-background p-0.5">
+          <button
+            type="button"
+            onClick={() => setDevice("desktop")}
+            className={cn(
+              "flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+              device === "desktop"
+                ? "bg-muted text-foreground"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <Monitor className="size-3.5" /> Desktop
+          </button>
+          <button
+            type="button"
+            onClick={() => setDevice("mobile")}
+            className={cn(
+              "flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+              device === "mobile"
+                ? "bg-muted text-foreground"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <Smartphone className="size-3.5" /> Mobile
+          </button>
         </div>
-        {preheader && (
-          <div className="text-xs text-muted-foreground mt-1">{preheader}</div>
-        )}
       </div>
-      <article className={PREVIEW_ARTICLE_CLASS}>
-        {contentType === "html" ? (
-          <div dangerouslySetInnerHTML={{ __html: content }} />
-        ) : (
-          <ReactMarkdown>{content}</ReactMarkdown>
-        )}
-      </article>
+
+      <div className="rounded-xl border bg-muted/20 p-4 flex justify-center">
+        <iframe
+          title="Email client preview"
+          srcDoc={renderedDocument}
+          sandbox="allow-same-origin"
+          className="h-[640px] w-full rounded-lg border bg-white transition-[max-width] duration-200"
+          style={{ maxWidth: device === "mobile" ? "390px" : "100%" }}
+        />
+      </div>
     </div>
   );
 }
@@ -1140,8 +1346,8 @@ function StatsPanel({
           </p>
         </div>
         <div className="text-right">
-          <div className="font-serif text-2xl text-foreground">{percent}%</div>
-          <div className="text-xs text-muted-foreground">
+          <div className="font-serif text-2xl text-foreground tabular-nums">{percent}%</div>
+          <div className="text-xs text-muted-foreground tabular-nums">
             {stats.sentCount + stats.failedCount} / {stats.totalRecip}
           </div>
         </div>
@@ -1187,7 +1393,7 @@ function StatsPanel({
                     <TableCell className="text-xs text-muted-foreground max-w-[200px] truncate">
                       {r.error || "—"}
                     </TableCell>
-                    <TableCell className="pr-3 text-right text-xs text-muted-foreground">
+                    <TableCell className="pr-3 text-right text-xs text-muted-foreground tabular-nums">
                       {fmtDateTime(r.sentAt)}
                     </TableCell>
                   </TableRow>
@@ -1221,7 +1427,7 @@ function StatTile({
       <span className={cn("inline-flex w-fit rounded-md px-1.5 py-0.5 text-[10px] uppercase tracking-wide", toneClass)}>
         {label}
       </span>
-      <span className="font-serif text-xl text-foreground">{value}</span>
+      <span className="font-serif text-xl text-foreground tabular-nums">{value}</span>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Loader2, LockKeyhole } from "lucide-react";
 import { toast } from "sonner";
@@ -10,10 +10,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/landing/logo";
-import { apiFetch } from "@/components/app/use-api";
+import {
+  apiFetch,
+  clearStoredSessionToken,
+  setStoredSessionToken,
+} from "@/components/app/use-api";
 
 export default function LoginForm() {
   const params = useSearchParams();
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -22,15 +27,57 @@ export default function LoginForm() {
     e.preventDefault();
     setLoading(true);
     try {
-      await apiFetch("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
+      const loginRes = await apiFetch<{ ok?: boolean; token?: string }>(
+        "/api/auth/login",
+        {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        }
+      );
+
+      // Check whether the browser accepted the HttpOnly cookie.
+      const cookieSessionRes = await fetch("/api/auth/session", {
+        credentials: "include",
+        cache: "no-store",
       });
-      toast.success("Signed in");
+      const cookieSession = (await cookieSessionRes.json()) as {
+        authenticated?: boolean;
+      };
+
+      if (cookieSession?.authenticated) {
+        clearStoredSessionToken();
+      } else if (loginRes?.token) {
+        // Embedded preview iframes can block third-party cookies; store signed
+        // session token for Bearer fallback and verify against the server.
+        setStoredSessionToken(loginRes.token);
+        const bearerRes = await fetch("/api/auth/session", {
+          credentials: "include",
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${loginRes.token}` },
+        });
+        const bearerSession = (await bearerRes.json()) as {
+          authenticated?: boolean;
+        };
+        if (!bearerSession?.authenticated) {
+          throw new Error("Could not verify session with the server.");
+        }
+      } else {
+        throw new Error("Session verification failed.");
+      }
+
+      toast.success("Signed in successfully!");
+      try {
+        sessionStorage.setItem("mailcast_just_signed_in", "1");
+      } catch {
+        /* ignore */
+      }
+
       const next = params.get("next");
       const target = next && next.startsWith("/dashboard") ? next : "/dashboard";
-      // Full navigation guarantees the dashboard server layout sees the new cookie.
-      window.location.assign(target);
+
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      router.push(target);
+      router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Sign in failed");
     } finally {

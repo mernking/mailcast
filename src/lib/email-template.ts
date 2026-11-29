@@ -1,5 +1,6 @@
 import { markdownToHtml, markdownToText } from "./markdown.ts";
 import { getFontStack, stripWrapperPadding } from "./email-font.ts";
+import { extractBuilderDocument, stripBuilderStateComment } from "./email-builder.ts";
 
 export type EmailContentType = "markdown" | "html";
 
@@ -19,7 +20,7 @@ interface RenderOptions {
  * the account owner (not arbitrary user input from the public).
  */
 export function sanitizeEmailHtml(html: string): string {
-  let out = html;
+  let out = stripBuilderStateComment(html);
   // Drop entire script/style/iframe/object/embed/form/noscript blocks.
   out = out.replace(
     /<(script|style|iframe|object|embed|form|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
@@ -42,7 +43,7 @@ export function sanitizeEmailHtml(html: string): string {
 
 /** Convert an HTML string to plain text (rough, for the text/plain part). */
 function htmlToText(html: string): string {
-  return html
+  return stripBuilderStateComment(html)
     .replace(/<style[\s\S]*?<\/style>/gi, "")
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/<br\s*\/?>/gi, "\n")
@@ -64,7 +65,8 @@ function htmlToText(html: string): string {
  * otherwise it is converted from markdown.
  */
 export function renderEmailHtml(content: string, opts: RenderOptions = {}): string {
-  const fontStack = getFontStack(opts.fontFamily);
+  const builderDoc = opts.contentType === "html" ? extractBuilderDocument(content) : null;
+  const fontStack = getFontStack(builderDoc?.theme.fontFamily || opts.fontFamily);
   const bodyHtml =
     opts.contentType === "html"
       ? sanitizeEmailHtml(content)
@@ -73,17 +75,37 @@ export function renderEmailHtml(content: string, opts: RenderOptions = {}): stri
     ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${escapeHtml(opts.preheader)}</div>`
     : "";
 
+  const isBuilderHtml = bodyHtml.includes('data-mailcast-builder="1"');
+  const canvasBg = builderDoc?.theme.canvasBg || "#faf9f6";
+  const footerColor = builderDoc?.theme.footerColor || "#888";
+
   const footer = opts.unsubscribeEmail
-    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #ececec;margin-top:32px;padding-top:24px;padding-bottom:24px">
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${isBuilderHtml ? "padding:16px 12px 24px 12px" : "border-top:1px solid #ececec;margin-top:32px;padding-top:24px;padding-bottom:24px"}">
         <tr>
-          <td align="center" style="font-family:${fontStack};font-size:12px;line-height:18px;color:#888">
+          <td align="center" style="font-family:${fontStack};font-size:12px;line-height:18px;color:${escapeHtml(footerColor)}">
             You received this email because you subscribed to our newsletter.<br/>
-            <a href="mailto:${escapeHtml(opts.unsubscribeEmail)}?subject=Unsubscribe" style="color:#888;text-decoration:underline">Unsubscribe</a>
+            <a href="mailto:${escapeHtml(opts.unsubscribeEmail)}?subject=Unsubscribe" style="color:${escapeHtml(footerColor)};text-decoration:underline">Unsubscribe</a>
             &nbsp;&middot;&nbsp; Reply to this email to get in touch.
           </td>
         </tr>
       </table>`
     : "";
+
+  if (isBuilderHtml) {
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Newsletter</title>
+</head>
+<body style="margin:0;padding:0;background-color:${escapeHtml(canvasBg)};font-family:${fontStack}">
+  ${preheader}
+  ${bodyHtml}
+  ${footer}
+</body>
+</html>`;
+  }
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -101,7 +123,7 @@ export function renderEmailHtml(content: string, opts: RenderOptions = {}): stri
           <tr>
             <td style="padding:0">
               ${preheader}
-              <div style="font-family:${fontStack};font-size:16px;line-height:26px;color:#1a1a1a">
+              <div style="font-family:${fontStack};font-size:16px;line-height:26px;color:#1a1a1a;padding:28px 32px">
                 ${styledBody(bodyHtml)}
               </div>
             </td>
@@ -121,24 +143,23 @@ export function renderEmailHtml(content: string, opts: RenderOptions = {}): stri
 
 /**
  * Post-process body HTML so common tags get email-safe inline styles.
- * If the author already supplied inline styles on a tag, leave them — the
- * added style attribute still applies broadly for editor-generated HTML.
+ * Only injects default styles on tags that don't already have an inline style attribute.
  */
 function styledBody(html: string): string {
   return html
-    .replace(/<h1([^>]*)>/g, '<h1$1 style="font-size:28px;line-height:34px;font-weight:700;margin:0 0 16px 0;letter-spacing:-0.01em">')
-    .replace(/<h2([^>]*)>/g, '<h2$1 style="font-size:22px;line-height:28px;font-weight:700;margin:28px 0 12px 0;letter-spacing:-0.01em">')
-    .replace(/<h3([^>]*)>/g, '<h3$1 style="font-size:18px;line-height:24px;font-weight:600;margin:24px 0 10px 0">')
-    .replace(/<p([^>]*)>/g, '<p$1 style="margin:0 0 16px 0">')
-    .replace(/<ul([^>]*)>/g, '<ul$1 style="margin:0 0 16px 0;padding-left:22px">')
-    .replace(/<ol([^>]*)>/g, '<ol$1 style="margin:0 0 16px 0;padding-left:22px">')
-    .replace(/<li([^>]*)>/g, '<li$1 style="margin:0 0 6px 0;line-height:26px">')
-    .replace(/<a\s/g, '<a style="color:#1a1a1a;text-decoration:underline;font-weight:600" ')
-    .replace(/<strong>/g, '<strong style="font-weight:700">')
-    .replace(/<blockquote([^>]*)>/g, '<blockquote$1 style="margin:0 0 16px 0;padding:8px 0 8px 16px;border-left:3px solid #ececec;color:#555">')
-    .replace(/<hr\s*\/?>/g, '<hr style="border:none;border-top:1px solid #ececec;margin:24px 0"/>')
-    .replace(/<img\s/g, '<img style="max-width:100%;height:auto;border-radius:10px;margin:0 0 16px 0" ')
-    .replace(/<code>/g, '<code style="background:#f4f3ef;padding:2px 5px;border-radius:4px;font-size:14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">');
+    .replace(/<h1(?![^>]*\bstyle=)([^>]*)>/gi, '<h1$1 style="font-size:28px;line-height:34px;font-weight:700;margin:0 0 16px 0;letter-spacing:-0.01em">')
+    .replace(/<h2(?![^>]*\bstyle=)([^>]*)>/gi, '<h2$1 style="font-size:22px;line-height:28px;font-weight:700;margin:28px 0 12px 0;letter-spacing:-0.01em">')
+    .replace(/<h3(?![^>]*\bstyle=)([^>]*)>/gi, '<h3$1 style="font-size:18px;line-height:24px;font-weight:600;margin:24px 0 10px 0">')
+    .replace(/<p(?![^>]*\bstyle=)([^>]*)>/gi, '<p$1 style="margin:0 0 16px 0">')
+    .replace(/<ul(?![^>]*\bstyle=)([^>]*)>/gi, '<ul$1 style="margin:0 0 16px 0;padding-left:22px">')
+    .replace(/<ol(?![^>]*\bstyle=)([^>]*)>/gi, '<ol$1 style="margin:0 0 16px 0;padding-left:22px">')
+    .replace(/<li(?![^>]*\bstyle=)([^>]*)>/gi, '<li$1 style="margin:0 0 6px 0;line-height:26px">')
+    .replace(/<a(?![^>]*\bstyle=)\s/gi, '<a style="color:#1a1a1a;text-decoration:underline;font-weight:600" ')
+    .replace(/<strong>/gi, '<strong style="font-weight:700">')
+    .replace(/<blockquote(?![^>]*\bstyle=)([^>]*)>/gi, '<blockquote$1 style="margin:0 0 16px 0;padding:8px 0 8px 16px;border-left:3px solid #ececec;color:#555">')
+    .replace(/<hr(?![^>]*\bstyle=)\s*\/?>/gi, '<hr style="border:none;border-top:1px solid #ececec;margin:24px 0"/>')
+    .replace(/<img(?![^>]*\bstyle=)\s/gi, '<img style="max-width:100%;height:auto;border-radius:10px;margin:0 0 16px 0" ')
+    .replace(/<code(?![^>]*\bstyle=)>/gi, '<code style="background:#f4f3ef;padding:2px 5px;border-radius:4px;font-size:14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">');
 }
 
 function escapeHtml(s: string): string {
