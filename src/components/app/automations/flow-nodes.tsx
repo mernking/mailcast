@@ -32,32 +32,33 @@ function NodeShell({ type, selected, summary }: NodeShellProps) {
   return (
     <div
       className={cn(
-        "w-64 rounded-xl border border-t-2 bg-card text-card-foreground shadow-sm transition-shadow",
-        "hover:shadow-md",
+        "w-[232px] rounded-xl border border-stone-200/95 border-t-[3px] bg-white text-stone-900",
+        "shadow-[0_2px_10px_rgba(24,24,27,0.06)] transition-all hover:shadow-[0_6px_18px_rgba(24,24,27,0.1)]",
         meta.borderAccent,
-        selected && `ring-2 ${meta.ring} border-transparent`
+        selected &&
+          `ring-2 ${meta.ring} ring-offset-2 ring-offset-[#f6f3ec] border-stone-300`
       )}
     >
-      <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b">
+      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-stone-100">
         <div className="flex items-center gap-2 min-w-0">
           <div
             className={cn(
-              "flex size-7 items-center justify-center rounded-md shrink-0",
+              "flex size-6 items-center justify-center rounded-md shrink-0",
               meta.chip
             )}
           >
-            <Icon className="size-4" />
+            <Icon className="size-3.5" />
           </div>
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground truncate">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-stone-600 truncate">
             {meta.label}
           </div>
         </div>
-        <span className="text-[10px] text-muted-foreground/80 shrink-0">
+        <span className="text-[10px] font-medium text-stone-400 shrink-0">
           {meta.category}
         </span>
       </div>
       <div className={cn("px-3 py-2.5", meta.hasBranch && "pb-5")}>
-        <p className="text-sm text-foreground leading-snug line-clamp-2 break-words">
+        <p className="text-[12.5px] font-medium text-stone-800 leading-snug line-clamp-2 break-words">
           {summary}
         </p>
       </div>
@@ -66,34 +67,38 @@ function NodeShell({ type, selected, summary }: NodeShellProps) {
 }
 
 const TARGET_HANDLE_STYLE: React.CSSProperties = {
-  width: 14,
-  height: 14,
-  background: "var(--muted-foreground)",
-  border: "2.5px solid var(--card)",
+  width: 12,
+  height: 12,
+  background: "#78716c",
+  border: "2.5px solid #ffffff",
+  boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
   zIndex: 20,
 };
 
 const SOURCE_HANDLE_STYLE: React.CSSProperties = {
-  width: 14,
-  height: 14,
-  background: "var(--foreground)",
-  border: "2.5px solid var(--card)",
+  width: 12,
+  height: 12,
+  background: "#1c1917",
+  border: "2.5px solid #ffffff",
+  boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
   zIndex: 20,
 };
 
 const TRUE_HANDLE_STYLE: React.CSSProperties = {
-  width: 14,
-  height: 14,
-  background: "oklch(0.65 0.2 145)",
-  border: "2.5px solid var(--card)",
+  width: 12,
+  height: 12,
+  background: "#059669",
+  border: "2.5px solid #ffffff",
+  boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
   zIndex: 20,
 };
 
 const FALSE_HANDLE_STYLE: React.CSSProperties = {
-  width: 14,
-  height: 14,
-  background: "var(--muted-foreground)",
-  border: "2.5px solid var(--card)",
+  width: 12,
+  height: 12,
+  background: "#78716c",
+  border: "2.5px solid #ffffff",
+  boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
   zIndex: 20,
 };
 

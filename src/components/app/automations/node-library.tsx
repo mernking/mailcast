@@ -59,15 +59,15 @@ export function NodeLibrary({
   };
 
   return (
-    <div className="flex h-full flex-col bg-card">
-      <div className="border-b p-3 flex flex-col gap-2">
-        <div className="flex items-center justify-between">
+    <div className="flex h-full min-h-0 flex-col bg-card">
+      <div className="shrink-0 border-b p-3 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Node Library
           </span>
           {selectedNodeLabel && (
             <span
-              className="text-[10px] text-muted-foreground truncate max-w-[120px]"
+              className="text-[10px] text-muted-foreground truncate max-w-[140px]"
               title={`New nodes auto-connect after ${selectedNodeLabel} when available`}
             >
               After: {selectedNodeLabel}
@@ -79,8 +79,8 @@ export function NodeLibrary({
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search nodes (cron, tg, email…)"
-            className="h-8 pl-8 pr-7 text-xs"
+            placeholder="Search nodes (cron, telegram…)"
+            className="h-8 pl-8 pr-7 text-xs bg-background"
             aria-label="Search automation nodes"
           />
           {query && (
@@ -96,7 +96,7 @@ export function NodeLibrary({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto scroll-thin p-2.5 flex flex-col gap-2">
+      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-2.5 space-y-2.5">
         {filteredCategories.length === 0 ? (
           <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
             No nodes match &ldquo;{query}&rdquo;
@@ -107,13 +107,13 @@ export function NodeLibrary({
             return (
               <div
                 key={cat.id}
-                className="rounded-lg border bg-background/50 overflow-hidden"
+                className="shrink-0 rounded-xl border border-border/80 bg-background/70 overflow-hidden"
               >
                 <button
                   type="button"
                   onClick={() => toggleCategory(cat.id)}
                   aria-expanded={isOpen}
-                  className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-muted/40 transition-colors"
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left bg-muted/30 hover:bg-muted/60 transition-colors"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span
@@ -123,8 +123,8 @@ export function NodeLibrary({
                       {cat.label}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0 text-muted-foreground">
-                    <span className="text-[10px] tabular-nums">
+                  <div className="flex items-center gap-1.5 shrink-0 text-muted-foreground">
+                    <span className="text-[10px] font-medium tabular-nums">
                       {cat.types.length}
                     </span>
                     {isOpen ? (
@@ -136,7 +136,7 @@ export function NodeLibrary({
                 </button>
 
                 {isOpen && (
-                  <div className="flex flex-col gap-1 border-t p-1.5">
+                  <div className="border-t border-border/60 p-1.5 space-y-1 bg-card/60">
                     {cat.types.map((type) => {
                       const meta = NODE_META[type];
                       const Icon = meta.icon;
@@ -153,14 +153,14 @@ export function NodeLibrary({
                               : meta.shortDesc
                           }
                           className={cn(
-                            "group flex items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left transition-colors",
-                            "hover:border-border hover:bg-card",
+                            "group flex w-full items-start gap-2.5 rounded-lg border border-transparent px-2 py-2 text-left transition-colors",
+                            "hover:border-border hover:bg-card hover:shadow-2xs",
                             "disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-transparent disabled:hover:bg-transparent"
                           )}
                         >
                           <span
                             className={cn(
-                              "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md",
+                              "mt-0.5 flex size-6.5 shrink-0 items-center justify-center rounded-md",
                               meta.chip
                             )}
                           >
@@ -173,7 +173,7 @@ export function NodeLibrary({
                               </span>
                               <Plus className="size-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                             </div>
-                            <p className="text-[11px] text-muted-foreground leading-tight line-clamp-1">
+                            <p className="mt-0.5 text-[11px] text-muted-foreground leading-snug line-clamp-2">
                               {meta.shortDesc}
                             </p>
                           </div>

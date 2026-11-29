@@ -260,8 +260,8 @@ function NodeEditor({
     updateNodeData(node.id, partial);
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2.5 border-b px-4 py-3">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 flex items-center gap-2.5 border-b px-4 py-3">
         <span
           className={cn(
             "flex size-7 items-center justify-center rounded-md shrink-0",
@@ -280,7 +280,7 @@ function NodeEditor({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto scroll-thin">
+      <div className="flex-1 min-h-0 overflow-y-auto scroll-thin">
         <div className="flex flex-col gap-4 p-4">
           {node.type === "trigger" && (
             <TriggerEditor

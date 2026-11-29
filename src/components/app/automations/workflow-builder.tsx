@@ -88,6 +88,13 @@ function buildEdgeObject(
   sourceHandle?: string,
   targetHandle?: string
 ): Edge {
+  const stroke =
+    sourceHandle === "true"
+      ? "#059669"
+      : sourceHandle === "false"
+        ? "#78716c"
+        : "#292524";
+
   return {
     id: genId("edge"),
     source,
@@ -97,22 +104,23 @@ function buildEdgeObject(
     type: "smoothstep",
     markerEnd: {
       type: MarkerType.ArrowClosed,
-      width: 16,
-      height: 16,
+      width: 15,
+      height: 15,
+      color: stroke,
     },
     ...(sourceHandle === "true"
       ? {
-          style: { stroke: "oklch(0.65 0.2 145)", strokeWidth: 2 },
+          style: { stroke, strokeWidth: 2 },
         }
       : sourceHandle === "false"
         ? {
             style: {
-              stroke: "var(--muted-foreground)",
-              strokeWidth: 2,
+              stroke,
+              strokeWidth: 1.75,
               strokeDasharray: "4 4",
             },
           }
-        : { style: { stroke: "var(--foreground)", strokeWidth: 2 } }),
+        : { style: { stroke, strokeWidth: 1.75 } }),
   };
 }
 
@@ -247,7 +255,7 @@ function BuilderInner({
   useEffect(() => {
     if (!isNew && initialWorkflow) {
       const raf = requestAnimationFrame(() => {
-        reactFlow.fitView({ padding: 0.35, duration: 200 });
+        reactFlow.fitView({ padding: 0.4, maxZoom: 0.92, duration: 200 });
       });
       return () => cancelAnimationFrame(raf);
     }
@@ -357,7 +365,7 @@ function BuilderInner({
       }
 
       setTimeout(() => {
-        reactFlow.fitView({ padding: 0.35, duration: 220 });
+        reactFlow.fitView({ padding: 0.4, maxZoom: 0.92, duration: 220 });
       }, 60);
     },
     [nodes, edges, selectedNode, setNodes, setEdges, reactFlow]
@@ -501,7 +509,7 @@ function BuilderInner({
 
       <div className="flex flex-1 flex-col lg:flex-row gap-3 min-h-0">
         {/* Left Node Library */}
-        <div className="w-full lg:w-64 shrink-0 rounded-xl border bg-card overflow-hidden max-h-[260px] lg:max-h-none">
+        <div className="w-full lg:w-72 shrink-0 rounded-xl border bg-card overflow-hidden flex flex-col max-h-[300px] lg:max-h-none lg:h-full">
           <NodeLibrary
             onAddNode={addNode}
             hasTrigger={hasTrigger}
@@ -512,7 +520,10 @@ function BuilderInner({
         </div>
 
         {/* Center React Flow Canvas */}
-        <div className="flex-1 min-h-[420px] rounded-xl border bg-card overflow-hidden relative">
+        <div
+          data-theme="light"
+          className="light flex-1 min-h-[440px] rounded-xl border border-border bg-[#f6f3ec] overflow-hidden relative"
+        >
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -525,37 +536,50 @@ function BuilderInner({
             onPaneClick={onPaneClick}
             nodeTypes={flowNodeTypes as unknown as NodeTypes}
             fitView
-            fitViewOptions={{ padding: 0.35 }}
+            fitViewOptions={{ padding: 0.45, maxZoom: 0.92, minZoom: 0.45 }}
+            defaultViewport={{ x: 0, y: 0, zoom: 0.92 }}
             minZoom={0.35}
-            maxZoom={1.6}
+            maxZoom={1.5}
             proOptions={{ hideAttribution: true }}
             defaultEdgeOptions={{
               type: "smoothstep",
-              markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+              style: { stroke: "#292524", strokeWidth: 1.75 },
+              markerEnd: {
+                type: MarkerType.ArrowClosed,
+                width: 15,
+                height: 15,
+                color: "#292524",
+              },
             }}
             deleteKeyCode={["Backspace", "Delete"]}
-            className="bg-background"
+            className="light !bg-[#f6f3ec]"
           >
             <Background
               variant={BackgroundVariant.Dots}
-              gap={16}
-              size={1}
-              color="var(--border)"
+              bgColor="#f6f3ec"
+              gap={20}
+              size={1.25}
+              color="#d6d0c4"
             />
             <MiniMap
               pannable
               zoomable
-              className="!bg-card !border"
-              maskColor="rgba(0,0,0,0.04)"
+              style={{ width: 148, height: 94 }}
+              className="!bg-white/95 !border !border-stone-200 !rounded-lg !shadow-sm"
+              maskColor="rgba(28, 25, 23, 0.08)"
               nodeColor={(n) => miniColorFor(n.type as NodeType)}
-              nodeStrokeWidth={2}
+              nodeBorderRadius={6}
+              nodeStrokeWidth={0}
             />
-            <Controls className="!bg-card !border !rounded-md !shadow-sm" />
+            <Controls
+              showInteractive={false}
+              className="!bg-white/95 !border !border-stone-200 !rounded-lg !shadow-sm overflow-hidden [&>button]:!bg-white [&>button]:!border-stone-200 [&>button]:!text-stone-700 [&>button:hover]:!bg-stone-100"
+            />
           </ReactFlow>
         </div>
 
         {/* Right Property Inspector */}
-        <div className="w-full lg:w-88 shrink-0 rounded-xl border bg-card overflow-hidden min-h-[280px] lg:min-h-0">
+        <div className="w-full lg:w-88 shrink-0 rounded-xl border bg-card overflow-hidden flex flex-col min-h-[280px] lg:min-h-0 lg:h-full">
           <PropertyPanel
             selectedNode={selectedNode}
             nodes={nodes}
