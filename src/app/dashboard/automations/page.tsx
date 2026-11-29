@@ -1,5 +1,10 @@
 import { AutomationsSection } from "@/components/app/automations/automations-section";
 
-export default function AutomationsPage() {
-  return <AutomationsSection />;
+export default async function AutomationsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ newFormId?: string }>;
+}) {
+  const sp = await searchParams;
+  return <AutomationsSection initialFormId={sp.newFormId ?? null} />;
 }

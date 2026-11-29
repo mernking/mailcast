@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   DEFAULT_EMAIL_THEME,
   EMAIL_STARTER_TEMPLATES,
+  EMAIL_THEME_PRESETS,
   compileEmailBuilderHtml,
   createDefaultBlock,
   extractBuilderDocument,
@@ -41,7 +42,8 @@ test("compileEmailBuilderHtml embeds state comment and renders email-safe table 
 });
 
 test("renderEmailHtml honors builder document theme and strips state comment", () => {
-  const starter = EMAIL_STARTER_TEMPLATES[3]; // Midnight Briefing dark theme
+  const starter = EMAIL_STARTER_TEMPLATES.find((t) => t.id === "dark-digest");
+  assert.ok(starter, "dark-digest starter template must exist");
   const compiled = compileEmailBuilderHtml(starter.document, { includeStateComment: true });
 
   const finalHtml = renderEmailHtml(compiled, {
@@ -58,4 +60,14 @@ test("renderEmailHtml honors builder document theme and strips state comment", (
   const plainText = renderEmailText(compiled, "html");
   assert.ok(!plainText.includes("MAILCAST_STATE"));
   assert.ok(plainText.includes("NIGHTLY BRIEF"));
+});
+
+test("expanded theme presets and starter templates are curated and valid", () => {
+  assert.ok(EMAIL_THEME_PRESETS.length >= 10, "expected >= 10 curated theme presets");
+  assert.ok(EMAIL_STARTER_TEMPLATES.length >= 10, "expected >= 10 starter templates");
+
+  for (const tpl of EMAIL_STARTER_TEMPLATES) {
+    const html = compileEmailBuilderHtml(tpl.document, { includeStateComment: false });
+    assert.ok(html.includes('data-mailcast-builder="1"'), `${tpl.id} compiled`);
+  }
 });

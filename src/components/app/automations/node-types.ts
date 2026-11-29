@@ -1,49 +1,42 @@
 "use client";
 
 /**
- * Shared node-type definitions for the visual workflow builder.
- *
- * A workflow's `steps` field stores a React Flow graph:
- *   { nodes: [{ id, type, position, data }], edges: [{ id, source, target, sourceHandle? }] }
- *
- * This module centralizes:
- *   - the set of node `type` strings
- *   - default `data` factory for each type (so newly added nodes are always valid)
- *   - the icon + human label for each type (used by palette + node cards)
- *   - trigger-type metadata (labels + whether extra config is required)
- *   - a `summarize` helper that produces the one-line description shown on each node card
- *   - the warm, earthy color tokens used by node cards (NO saturated blue/indigo)
+ * Shared node-type definitions, categorized palette metadata, and helpers
+ * for the visual workflow builder.
  */
 
+import type { Node } from "@xyflow/react";
 import type { LucideIcon } from "lucide-react";
 import {
   Zap,
   Mail,
   Send,
   Clock,
+  CalendarClock,
+  Globe,
   Tag,
   MinusCircle,
   Users,
   UserMinus,
   GitBranch,
 } from "lucide-react";
-
-// ---------------------------------------------------------------------------
-// Node + edge types (mirror what the automation engine in src/lib/automation
-// reads; keep these in sync with that file).
-// ---------------------------------------------------------------------------
+import { describeCron } from "@/lib/cron";
 
 export type WorkflowTrigger =
   | "form_submit"
   | "contact_added"
   | "contact_tagged"
   | "contact_added_to_group"
+  | "telegram_start"
+  | "cron"
   | "manual";
 
 export type NodeType =
   | "trigger"
+  | "cron"
   | "sendEmail"
   | "sendTelegram"
+  | "sendWebhook"
   | "wait"
   | "addTag"
   | "removeTag"
@@ -56,10 +49,15 @@ export type WaitUnit = "minutes" | "hours" | "days";
 export type ConditionLogic = "and" | "or";
 export type ConditionField = "tag" | "group" | "form" | "telegram";
 
-/** Default shape of a trigger node's `data`. */
 export interface TriggerData {
   triggerType: WorkflowTrigger;
-  config: { formId?: string; tag?: string; groupId?: string };
+  config: {
+    formId?: string;
+    tag?: string;
+    groupId?: string;
+    cron?: string;
+    audience?: "all" | "group" | "tag";
+  };
 }
 
 export interface SendEmailData {
@@ -67,15 +65,29 @@ export interface SendEmailData {
   content: string;
   contentType: EmailContentType;
   preheader?: string;
+  fontFamily?: string;
+  campaignId?: string;
+  campaignTitle?: string;
+  campaignStatus?: string;
 }
 
 export interface SendTelegramData {
   message: string;
 }
 
+export interface SendWebhookData {
+  url: string;
+  channel: "whatsapp" | "webhook";
+  message: string;
+}
+
 export interface WaitData {
   amount: number;
   unit: WaitUnit;
+}
+
+export interface CronData {
+  expression: string;
 }
 
 export interface TagData {
@@ -97,56 +109,111 @@ export interface ConditionData {
   logic: ConditionLogic;
 }
 
-/** Loose union used by the React Flow node `data` slot. */
-export type AnyNodeData =
+export type AnyNodeData = (
   | TriggerData
   | SendEmailData
   | SendTelegramData
+  | SendWebhookData
   | WaitData
+  | CronData
   | TagData
   | GroupData
   | ConditionData
-  | Record<string, unknown>;
+  | Record<string, unknown>
+) &
+  Record<string, unknown>;
 
-/** Shape of a node stored in `steps.nodes`. */
-export interface FlowNode {
-  id: string;
+export interface FlowNode extends Node<AnyNodeData, NodeType> {
   type: NodeType;
-  position: { x: number; y: number };
-  data: AnyNodeData;
-  selected?: boolean;
 }
 
-/** Shape of an edge stored in `steps.edges`. */
 export interface FlowEdge {
   id: string;
   source: string;
   target: string;
-  /** "true" | "false" for condition nodes; undefined for single-output nodes. */
   sourceHandle?: string;
   targetHandle?: string;
 }
 
 export interface FlowGraph {
-  nodes: FlowNode[];
+  nodes: Array<{
+    id: string;
+    type: NodeType;
+    position: { x: number; y: number };
+    data: AnyNodeData;
+  }>;
   edges: FlowEdge[];
 }
 
-// ---------------------------------------------------------------------------
-// Metadata: icon + label per node type + trigger.
-// ---------------------------------------------------------------------------
+export type NodeCategoryId =
+  | "triggers"
+  | "messaging"
+  | "timing"
+  | "audience"
+  | "logic";
+
+export interface NodeCategory {
+  id: NodeCategoryId;
+  label: string;
+  description: string;
+  accentDot: string;
+  accentText: string;
+  types: NodeType[];
+}
+
+export const NODE_CATEGORIES: NodeCategory[] = [
+  {
+    id: "triggers",
+    label: "Triggers & Schedules",
+    description: "Entry events and recurring cron schedules",
+    accentDot: "bg-amber-500",
+    accentText: "text-amber-700 dark:text-amber-400",
+    types: ["trigger", "cron"],
+  },
+  {
+    id: "messaging",
+    label: "Messaging Channels",
+    description: "Gmail campaigns, Telegram bot & WhatsApp webhooks",
+    accentDot: "bg-emerald-500",
+    accentText: "text-emerald-700 dark:text-emerald-400",
+    types: ["sendEmail", "sendTelegram", "sendWebhook"],
+  },
+  {
+    id: "timing",
+    label: "Timing & Delays",
+    description: "Pause flows by duration or wait until next cron slot",
+    accentDot: "bg-stone-500",
+    accentText: "text-stone-700 dark:text-stone-300",
+    types: ["wait", "cron"],
+  },
+  {
+    id: "audience",
+    label: "Audience & CRM",
+    description: "Organize contact tags and group memberships",
+    accentDot: "bg-teal-500",
+    accentText: "text-teal-700 dark:text-teal-400",
+    types: ["addTag", "removeTag", "addToGroup", "removeFromGroup"],
+  },
+  {
+    id: "logic",
+    label: "Flow Logic",
+    description: "Split journeys on tags, groups, forms, or Telegram",
+    accentDot: "bg-rose-500",
+    accentText: "text-rose-700 dark:text-rose-400",
+    types: ["condition"],
+  },
+];
 
 export interface NodeMeta {
   type: NodeType;
   label: string;
+  shortDesc: string;
+  category: string;
   icon: LucideIcon;
-  /** Tailwind classes for the icon chip on the node card. */
   chip: string;
-  /** Tailwind classes applied to the card border when selected. */
+  borderAccent: string;
   ring: string;
-  /** True for nodes that have an incoming (target) handle. */
   hasInput: boolean;
-  /** True for nodes with two outputs (true/false). */
   hasBranch: boolean;
 }
 
@@ -154,108 +221,141 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
   trigger: {
     type: "trigger",
     label: "Trigger",
+    shortDesc: "Start flow on event, form, TG /start, or cron",
+    category: "Triggers",
     icon: Zap,
-    chip: "bg-amber-100 text-amber-800",
-    ring: "ring-amber-400/60",
+    chip: "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
+    borderAccent: "border-t-amber-500/80",
+    ring: "ring-amber-400/70",
     hasInput: false,
+    hasBranch: false,
+  },
+  cron: {
+    type: "cron",
+    label: "Cron schedule",
+    shortDesc: "Wait until next recurring cron expression",
+    category: "Timing & Cron",
+    icon: CalendarClock,
+    chip: "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
+    borderAccent: "border-t-amber-500/80",
+    ring: "ring-amber-400/70",
+    hasInput: true,
     hasBranch: false,
   },
   sendEmail: {
     type: "sendEmail",
     label: "Send email",
+    shortDesc: "Attach a draft/sent campaign or write custom email",
+    category: "Messaging",
     icon: Mail,
-    chip: "bg-emerald-100 text-emerald-800",
-    ring: "ring-emerald-400/60",
+    chip: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300",
+    borderAccent: "border-t-emerald-500/80",
+    ring: "ring-emerald-400/70",
     hasInput: true,
     hasBranch: false,
   },
   sendTelegram: {
     type: "sendTelegram",
     label: "Send Telegram",
+    shortDesc: "Deliver a bot message to opted-in subscribers",
+    category: "Messaging",
     icon: Send,
-    chip: "bg-slate-200 text-slate-800",
-    ring: "ring-slate-400/60",
+    chip: "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
+    borderAccent: "border-t-sky-500/80",
+    ring: "ring-sky-400/70",
+    hasInput: true,
+    hasBranch: false,
+  },
+  sendWebhook: {
+    type: "sendWebhook",
+    label: "WhatsApp / Webhook",
+    shortDesc: "POST contact & message to WhatsApp or API webhook",
+    category: "Messaging",
+    icon: Globe,
+    chip: "bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300",
+    borderAccent: "border-t-teal-500/80",
+    ring: "ring-teal-400/70",
     hasInput: true,
     hasBranch: false,
   },
   wait: {
     type: "wait",
-    label: "Wait",
+    label: "Wait delay",
+    shortDesc: "Pause for minutes, hours, or days",
+    category: "Timing",
     icon: Clock,
-    chip: "bg-stone-200 text-stone-800",
-    ring: "ring-stone-400/60",
+    chip: "bg-stone-200 text-stone-800 dark:bg-stone-800 dark:text-stone-200",
+    borderAccent: "border-t-stone-400/80",
+    ring: "ring-stone-400/70",
     hasInput: true,
     hasBranch: false,
   },
   addTag: {
     type: "addTag",
     label: "Add tag",
+    shortDesc: "Apply a tag label to the contact",
+    category: "Audience",
     icon: Tag,
-    chip: "bg-teal-100 text-teal-800",
-    ring: "ring-teal-400/60",
+    chip: "bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300",
+    borderAccent: "border-t-teal-500/80",
+    ring: "ring-teal-400/70",
     hasInput: true,
     hasBranch: false,
   },
   removeTag: {
     type: "removeTag",
     label: "Remove tag",
+    shortDesc: "Strip a tag label from the contact",
+    category: "Audience",
     icon: MinusCircle,
-    chip: "bg-orange-100 text-orange-800",
-    ring: "ring-orange-400/60",
+    chip: "bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300",
+    borderAccent: "border-t-orange-500/80",
+    ring: "ring-orange-400/70",
     hasInput: true,
     hasBranch: false,
   },
   addToGroup: {
     type: "addToGroup",
     label: "Add to group",
+    shortDesc: "Enroll contact into a mailing group",
+    category: "Audience",
     icon: Users,
-    chip: "bg-purple-100 text-purple-800",
-    ring: "ring-purple-400/60",
+    chip: "bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300",
+    borderAccent: "border-t-purple-500/80",
+    ring: "ring-purple-400/70",
     hasInput: true,
     hasBranch: false,
   },
   removeFromGroup: {
     type: "removeFromGroup",
     label: "Remove from group",
+    shortDesc: "Remove contact from a mailing group",
+    category: "Audience",
     icon: UserMinus,
-    chip: "bg-fuchsia-100 text-fuchsia-800",
-    ring: "ring-fuchsia-400/60",
+    chip: "bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-950/60 dark:text-fuchsia-300",
+    borderAccent: "border-t-fuchsia-500/80",
+    ring: "ring-fuchsia-400/70",
     hasInput: true,
     hasBranch: false,
   },
   condition: {
     type: "condition",
     label: "Condition",
+    shortDesc: "Branch Yes / No based on contact attributes",
+    category: "Logic",
     icon: GitBranch,
-    chip: "bg-rose-100 text-rose-800",
-    ring: "ring-rose-400/60",
+    chip: "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300",
+    borderAccent: "border-t-rose-500/80",
+    ring: "ring-rose-400/70",
     hasInput: true,
     hasBranch: true,
   },
 };
 
-/** Node types the user can add via the palette (trigger excluded — only one). */
-export const PALETTE_NODE_TYPES: NodeType[] = [
-  "sendEmail",
-  "sendTelegram",
-  "wait",
-  "addTag",
-  "removeTag",
-  "addToGroup",
-  "removeFromGroup",
-  "condition",
-];
-
-// ---------------------------------------------------------------------------
-// Trigger metadata (used by both the trigger node summary and the property
-// panel's trigger-type select).
-// ---------------------------------------------------------------------------
-
 export interface TriggerMeta {
   value: WorkflowTrigger;
   label: string;
-  /** Whether the trigger's config requires an extra value (form / tag / group). */
-  needs: "none" | "form" | "tag" | "group";
+  needs: "none" | "form" | "tag" | "group" | "cron";
 }
 
 export const TRIGGER_META: Record<WorkflowTrigger, TriggerMeta> = {
@@ -267,22 +367,29 @@ export const TRIGGER_META: Record<WorkflowTrigger, TriggerMeta> = {
     label: "Added to group",
     needs: "group",
   },
+  telegram_start: {
+    value: "telegram_start",
+    label: "Telegram /start",
+    needs: "none",
+  },
+  cron: {
+    value: "cron",
+    label: "Cron schedule",
+    needs: "cron",
+  },
   manual: { value: "manual", label: "Manual", needs: "none" },
 };
 
 export const TRIGGER_OPTIONS: TriggerMeta[] = [
   TRIGGER_META.form_submit,
+  TRIGGER_META.cron,
+  TRIGGER_META.telegram_start,
   TRIGGER_META.contact_added,
   TRIGGER_META.contact_tagged,
   TRIGGER_META.contact_added_to_group,
   TRIGGER_META.manual,
 ];
 
-// ---------------------------------------------------------------------------
-// Defaults for newly added nodes.
-// ---------------------------------------------------------------------------
-
-/** Generate a unique node/edge id. Prefers crypto.randomUUID when available. */
 export function genId(prefix = "n"): string {
   const rand =
     typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -291,63 +398,82 @@ export function genId(prefix = "n"): string {
   return `${prefix}_${rand}`;
 }
 
-/** Default `data` for a freshly created node of the given type. */
 export function defaultDataFor(type: NodeType): AnyNodeData {
   switch (type) {
     case "trigger":
       return {
         triggerType: "manual",
         config: {},
-      } satisfies TriggerData;
+      };
+    case "cron":
+      return {
+        expression: "0 9 * * *",
+      };
     case "sendEmail":
       return {
         subject: "",
         content: "",
         contentType: "markdown",
         preheader: "",
-      } satisfies SendEmailData;
+      };
     case "sendTelegram":
-      return { message: "" } satisfies SendTelegramData;
+      return { message: "" };
+    case "sendWebhook":
+      return {
+        url: "",
+        channel: "whatsapp",
+        message: "Hi {{first_name}}, thanks for connecting!",
+      };
     case "wait":
-      return { amount: 1, unit: "days" } satisfies WaitData;
+      return { amount: 1, unit: "days" };
     case "addTag":
     case "removeTag":
-      return { tag: "" } satisfies TagData;
+      return { tag: "" };
     case "addToGroup":
     case "removeFromGroup":
-      return { groupId: "" } satisfies GroupData;
+      return { groupId: "" };
     case "condition":
       return {
         conditions: [{ field: "tag", value: "" }],
         logic: "and",
-      } satisfies ConditionData;
+      };
     default:
       return {};
   }
 }
 
-// ---------------------------------------------------------------------------
-// Summarize — produce the one-line description shown on each node card.
-// ---------------------------------------------------------------------------
-
-export function summarize(node: FlowNode): string {
-  const d = node.data as Record<string, unknown>;
+export function summarize(node: Pick<FlowNode, "type" | "data">): string {
+  const d = (node.data || {}) as Record<string, unknown>;
   switch (node.type) {
     case "trigger": {
       const tt = (d.triggerType as WorkflowTrigger) || "manual";
       const cfg = (d.config as Record<string, unknown> | undefined) || {};
       const meta = TRIGGER_META[tt];
-      if (tt === "form_submit" && cfg.formId) return `When form submitted`;
+      if (tt === "form_submit" && cfg.formId) return "When form submitted";
       if (tt === "contact_tagged" && cfg.tag) return `When tagged "${cfg.tag}"`;
-      if (tt === "contact_added_to_group") return `When added to a group`;
+      if (tt === "contact_added_to_group") return "When added to a group";
+      if (tt === "telegram_start") return "When contact sends /start in TG";
+      if (tt === "cron") return describeCron(String(cfg.cron || "0 9 * * *"));
       return `When ${meta?.label.toLowerCase() || "triggered"}`;
     }
-    case "sendEmail":
-      return d.subject ? `Send: ${String(d.subject)}` : "Send email";
+    case "cron":
+      return describeCron(String(d.expression || "0 9 * * *"));
+    case "sendEmail": {
+      if (d.campaignId) {
+        const title = d.campaignTitle ? String(d.campaignTitle) : "Linked campaign";
+        const status = d.campaignStatus ? ` (${String(d.campaignStatus)})` : "";
+        return `Campaign: ${title}${status}`;
+      }
+      return d.subject ? `Send: ${String(d.subject)}` : "Send email or link campaign";
+    }
     case "sendTelegram":
       return d.message
         ? `Telegram: ${firstLine(String(d.message))}`
         : "Send Telegram message";
+    case "sendWebhook": {
+      const ch = d.channel === "whatsapp" ? "WhatsApp" : "Webhook";
+      return d.url ? `${ch}: ${firstLine(String(d.url))}` : `${ch} action`;
+    }
     case "wait": {
       const amount = Number(d.amount) || 0;
       const unit = (d.unit as WaitUnit) || "days";

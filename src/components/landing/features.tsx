@@ -2,11 +2,11 @@
 
 import {
   Mail,
-  PenLine,
-  UserSquare,
-  Upload,
+  LayoutTemplate,
+  Workflow,
+  RectangleHorizontal,
   Activity,
-  ShieldCheck,
+  Send,
   type LucideIcon,
 } from "lucide-react";
 import { Reveal } from "./reveal";
@@ -21,78 +21,97 @@ type Feature = {
 
 const FEATURES: Feature[] = [
   {
-    icon: Mail,
-    title: "Gmail SMTP sending",
+    icon: LayoutTemplate,
+    title: "Visual Email & Theme Studio",
     description:
-      "Use your own Gmail address and an app password. No third-party relay, no API keys to babysit — your mail goes out through Google's own infrastructure.",
+      "Compose responsive newsletters with drag-and-drop blocks, 11 starter layouts, and 12 curated color palettes. Switch between desktop and mobile preview before a single email leaves your server.",
     wide: true,
     flourish: (
-      <div className="mt-5 rounded-xl border border-border bg-muted/60 p-4">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-card px-2 py-1 font-mono text-[11px] text-foreground">
-            you@gmail.com
-          </span>
-          <span className="text-muted-foreground">via</span>
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-card px-2 py-1 font-mono text-[11px] text-foreground">
-            smtp.gmail.com:587
-          </span>
+      <div className="mt-5 grid gap-3 rounded-xl border border-border bg-muted/50 p-4 sm:grid-cols-2">
+        <div className="flex flex-col gap-2">
+          <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            Curated palettes
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {[
+              { label: "Mocha", dot: "#c86d51" },
+              { label: "Forest", dot: "#3b6d53" },
+              { label: "Nordic", dot: "#2563eb" },
+              { label: "Burgundy", dot: "#7f1d1d" },
+              { label: "Obsidian", dot: "#d97706" },
+            ].map((item) => (
+              <span
+                key={item.label}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
+              >
+                <span
+                  className="size-2.5 rounded-full"
+                  style={{ backgroundColor: item.dot }}
+                />
+                {item.label}
+              </span>
+            ))}
+          </div>
         </div>
-        <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="size-1.5 rounded-full bg-chart-1" />
-          TLS encrypted · App-password authenticated
+        <div className="flex flex-col justify-center gap-1.5 border-t border-border pt-3 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0 text-xs text-muted-foreground">
+          <div className="font-mono text-foreground text-[11px]">
+            data-mailcast-builder=&quot;1&quot;
+          </div>
+          <div>Inline-styled HTML tables · Saved reusable templates</div>
         </div>
       </div>
     ),
   },
   {
-    icon: PenLine,
-    title: "Rich markdown editor",
+    icon: Workflow,
+    title: "Node-Based Automations",
     description:
-      "Write in markdown with live preview. Headings, lists, links, and images — rendered exactly as recipients will see them.",
+      "Wire searchable triggers, cron schedules, wait delays, audience tag/group actions, conditional branches, and outbound channels on one visual canvas.",
   },
   {
-    icon: UserSquare,
-    title: "Merge tags",
+    icon: Send,
+    title: "Telegram & Extensible Webhooks",
     description:
-      "Personalize every email with {{name}}, {{first_name}}, and {{email}}. Per-recipient, never BCC'd.",
+      "Connect your Telegram bot to message opted-in subscribers alongside email, or call webhook endpoints ready for WhatsApp Business and internal tools.",
   },
   {
-    icon: Upload,
-    title: "Bulk import",
+    icon: Mail,
+    title: "Campaign Linking & Gmail SMTP",
     description:
-      "Paste a CSV or add emails one by one. We dedupe automatically and validate every address.",
+      "Attach any draft or sent campaign directly inside an automation step. Sends execute per-recipient via encrypted Gmail app passwords with DKIM, SPF, and List-Unsubscribe headers.",
+  },
+  {
+    icon: RectangleHorizontal,
+    title: "Forms Linked to Flows",
+    description:
+      "Build styled embeddable forms that map straight into contact groups, tags, and triggered automations — turning every signup into an immediate journey.",
   },
   {
     icon: Activity,
-    title: "Per-recipient tracking",
+    title: "Analytics & Public Archive",
     description:
-      "See exactly who received, who failed, and why — down to the individual email, not just a total.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Delivery & compliance",
-    description:
-      "DKIM and SPF come free via Gmail. We add List-Unsubscribe headers and a plain-text fallback to every send.",
+      "Track per-recipient delivery, opens, and clicks, and publish selected campaigns straight to your built-in newsletter blog archive.",
   },
 ];
 
 export function Features() {
   return (
-    <section id="features" className="bg-background py-20 md:py-28">
+    <section id="features" className="bg-background py-20 md:py-26">
       <div className="mx-auto max-w-6xl px-4">
         <div className="mx-auto max-w-2xl text-center">
           <Reveal>
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Features
+              Capabilities
             </p>
             <h2 className="mt-3 font-serif text-4xl tracking-tight text-foreground md:text-5xl">
-              Everything you need to broadcast
+              Everything modern email marketing demands
             </h2>
           </Reveal>
           <Reveal delay={0.05}>
             <p className="mt-4 text-base text-muted-foreground">
-              A focused toolkit, not a sprawling suite. Each piece exists
-              because sending from Gmail demands it.
+              The design polish of Mailchimp and the lean deliverability of
+              direct SMTP — engineered for creators and teams running their own
+              stack.
             </p>
           </Reveal>
         </div>
@@ -102,7 +121,7 @@ export function Features() {
             <Reveal key={feature.title} delay={i * 0.04}>
               <article
                 className={
-                  "flex h-full flex-col rounded-2xl border border-border bg-card p-6 md:p-8 " +
+                  "flex h-full flex-col rounded-2xl border border-border bg-card p-6 md:p-7 " +
                   (feature.wide ? "lg:col-span-2" : "")
                 }
               >

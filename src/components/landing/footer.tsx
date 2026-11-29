@@ -3,15 +3,17 @@ import { Logo } from "./logo";
 
 const FOOTER_LINKS: { label: string; href: string }[] = [
   { label: "Features", href: "#features" },
-  { label: "How it works", href: "#how" },
-  { label: "Pricing", href: "#pricing" },
+  { label: "Workflow", href: "#how" },
+  { label: "Self-Hosted", href: "#self-hosted" },
   { label: "FAQ", href: "#faq" },
   { label: "Blog", href: "/blog" },
 ];
 
-const LEGAL_LINKS: { label: string; href: string }[] = [
-  { label: "Privacy", href: "#" },
-  { label: "Terms", href: "#" },
+const WORKSPACE_LINKS: { label: string; href: string }[] = [
+  { label: "Sign in", href: "/login" },
+  { label: "Campaigns", href: "/dashboard/campaigns" },
+  { label: "Automations", href: "/dashboard/automations" },
+  { label: "Forms", href: "/dashboard/forms" },
 ];
 
 export function Footer() {
@@ -19,15 +21,14 @@ export function Footer() {
     <footer className="mt-auto border-t border-border bg-background">
       <div className="mx-auto max-w-6xl px-4 py-12">
         <div className="grid grid-cols-1 gap-10 md:grid-cols-[1.5fr_1fr_1fr_1fr]">
-          {/* Brand column */}
           <div className="max-w-xs">
             <Logo />
             <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
-              The simplest way to broadcast newsletters from your own Gmail.
+              Self-hosted newsletter studio, Gmail SMTP broadcaster, and
+              multi-channel automation workspace.
             </p>
           </div>
 
-          {/* Product column */}
           <div>
             <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
               Product
@@ -46,13 +47,12 @@ export function Footer() {
             </ul>
           </div>
 
-          {/* Legal column */}
           <div>
             <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Legal
+              Workspace
             </h3>
             <ul className="mt-4 space-y-3">
-              {LEGAL_LINKS.map((link) => (
+              {WORKSPACE_LINKS.map((link) => (
                 <li key={link.label}>
                   <Link
                     href={link.href}
@@ -65,28 +65,22 @@ export function Footer() {
             </ul>
           </div>
 
-          {/* Contact column */}
           <div>
             <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Contact
+              Infrastructure
             </h3>
-            <ul className="mt-4 space-y-3">
-              <li>
-                <a
-                  href="mailto:hello@mailcast.app"
-                  className="text-sm text-foreground/80 transition-colors hover:text-foreground"
-                >
-                  hello@mailcast.app
-                </a>
-              </li>
+            <ul className="mt-4 space-y-2.5 text-sm text-foreground/80">
+              <li>Direct Gmail SMTP</li>
+              <li>Telegram Bot API</li>
+              <li>Postgres + Prisma</li>
             </ul>
           </div>
         </div>
 
         <div className="mt-10 flex flex-col items-start justify-between gap-3 border-t border-border pt-6 text-xs text-muted-foreground sm:flex-row sm:items-center">
-          <p>&copy; 2026 MailCast. Built for creators who already have Gmail.</p>
+          <p>&copy; 2026 MailCast. Self-hosted &amp; free as in freedom.</p>
           <p className="text-muted-foreground/80">
-            Comparisons use typical Gmail sending limits.
+            Built for creators who own their audience.
           </p>
         </div>
       </div>

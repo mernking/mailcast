@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { sendCampaignEmail } from "./gmail";
 import { sendTelegramMessage } from "./telegram";
+import { nextCronRun } from "./cron";
 import type { EmailContentType } from "./email-template";
 
 /**
@@ -11,8 +12,8 @@ import type { EmailContentType } from "./email-template";
  *
  * Execution starts at the trigger node and walks the graph. Action nodes run
  * and advance along their single outgoing edge. Condition nodes evaluate and
- * follow either the "true" or "false" handle. Wait nodes set a future dueAt
- * and pause. When a node has no outgoing edge, the enrollment completes.
+ * follow either the "true" or "false" handle. Wait and Cron nodes set a future
+ * dueAt and pause. When a node has no outgoing edge, the enrollment completes.
  */
 
 export type WorkflowTrigger =
@@ -20,6 +21,8 @@ export type WorkflowTrigger =
   | "contact_added"
   | "contact_tagged"
   | "contact_added_to_group"
+  | "telegram_start"
+  | "cron"
   | "manual";
 
 // --- Graph types (mirror the React Flow node shapes stored in `steps`) ---
@@ -31,7 +34,13 @@ interface FlowPosition {
 
 interface TriggerData {
   triggerType: WorkflowTrigger;
-  config: { formId?: string; tag?: string; groupId?: string };
+  config: {
+    formId?: string;
+    tag?: string;
+    groupId?: string;
+    cron?: string;
+    audience?: "all" | "group" | "tag";
+  };
 }
 
 interface SendEmailData {
@@ -39,15 +48,29 @@ interface SendEmailData {
   content: string;
   contentType: EmailContentType;
   preheader?: string;
+  fontFamily?: string;
+  campaignId?: string;
+  campaignTitle?: string;
+  campaignStatus?: string;
 }
 
 interface SendTelegramData {
   message: string;
 }
 
+interface SendWebhookData {
+  url: string;
+  channel?: "whatsapp" | "webhook";
+  message?: string;
+}
+
 interface WaitData {
   amount: number;
   unit: "minutes" | "hours" | "days";
+}
+
+interface CronData {
+  expression: string;
 }
 
 interface TagData {
@@ -61,14 +84,12 @@ interface GroupData {
 interface ConditionItem {
   /** "tag" | "group" | "form" | "telegram" */
   field: string;
-  /** reserved for future ops; currently "equals"/"has" */
   op?: string;
   value: string;
 }
 
 interface ConditionData {
   conditions: ConditionItem[];
-  /** "and" (all must match) | "or" (any matches) */
   logic: "and" | "or";
 }
 
@@ -76,7 +97,9 @@ type NodeData =
   | TriggerData
   | SendEmailData
   | SendTelegramData
+  | SendWebhookData
   | WaitData
+  | CronData
   | TagData
   | GroupData
   | ConditionData
@@ -93,7 +116,6 @@ interface FlowEdge {
   id: string;
   source: string;
   target: string;
-  /** "true" | "false" for condition nodes; undefined for single-output nodes. */
   sourceHandle?: string;
 }
 
@@ -111,6 +133,50 @@ function addDelay(from: Date, amount: number, unit: WaitData["unit"]): Date {
         ? n * 3_600_000
         : n * 86_400_000;
   return new Date(from.getTime() + ms);
+}
+
+function applyMergeTags(
+  text: string,
+  contact: { email: string; name?: string | null }
+): string {
+  const firstName =
+    (contact.name || "").trim().split(/\s+/)[0] || contact.email.split("@")[0];
+  const fullName = contact.name || contact.email.split("@")[0];
+  return (text || "")
+    .replaceAll("{{email}}", contact.email)
+    .replaceAll("{{name}}", fullName)
+    .replaceAll("{{first_name}}", firstName)
+    .replaceAll("{{Email}}", contact.email)
+    .replaceAll("{{Name}}", fullName);
+}
+
+export function validateWebhookUrl(rawUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL((rawUrl || "").trim());
+  } catch {
+    return "Invalid webhook URL";
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return "Webhook URL must start with https:// or http://";
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "0.0.0.0" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  ) {
+    return "Private or local webhook hosts are not permitted";
+  }
+  return null;
 }
 
 function parseGraph(stepsJson: string): FlowGraph {
@@ -135,7 +201,13 @@ function nextNodeId(
   handle?: string
 ): string | null {
   const edge = graph.edges.find(
-    (e) => e.source === fromId && (handle ? e.sourceHandle === handle : !e.sourceHandle || e.sourceHandle === "out" || e.sourceHandle === undefined)
+    (e) =>
+      e.source === fromId &&
+      (handle
+        ? e.sourceHandle === handle
+        : !e.sourceHandle ||
+          e.sourceHandle === "out" ||
+          e.sourceHandle === undefined)
   );
   return edge ? edge.target : null;
 }
@@ -162,11 +234,28 @@ export async function enrollContact(
     } catch {
       cfg = {};
     }
-    if (trigger === "form_submit" && context.formId && cfg.formId && cfg.formId !== context.formId) continue;
-    if (trigger === "contact_tagged" && context.tag && cfg.tag && cfg.tag !== context.tag) continue;
-    if (trigger === "contact_added_to_group" && context.groupId && cfg.groupId && cfg.groupId !== context.groupId) continue;
+    if (
+      trigger === "form_submit" &&
+      context.formId &&
+      cfg.formId &&
+      cfg.formId !== context.formId
+    )
+      continue;
+    if (
+      trigger === "contact_tagged" &&
+      context.tag &&
+      cfg.tag &&
+      cfg.tag !== context.tag
+    )
+      continue;
+    if (
+      trigger === "contact_added_to_group" &&
+      context.groupId &&
+      cfg.groupId &&
+      cfg.groupId !== context.groupId
+    )
+      continue;
 
-    // Avoid duplicate enrollment.
     const existing = await db.automationEnrollment.findFirst({
       where: { workflowId: wf.id, contactId },
       select: { id: true },
@@ -177,7 +266,6 @@ export async function enrollContact(
     const trig = findTrigger(graph);
     const startId = trig ? nextNodeId(graph, trig.id) : null;
 
-    // No downstream node — complete immediately (no-op workflow).
     const immediateComplete = !startId;
 
     await db.automationEnrollment.create({
@@ -191,11 +279,110 @@ export async function enrollContact(
     });
     await db.workflow.update({
       where: { id: wf.id },
-      data: { enrolledCount: { increment: 1 }, completedCount: immediateComplete ? { increment: 1 } : undefined },
+      data: {
+        enrolledCount: { increment: 1 },
+        completedCount: immediateComplete ? { increment: 1 } : undefined,
+      },
     });
     created++;
   }
   return created;
+}
+
+/**
+ * Execute a specific workflow on demand (for cron schedules or manual runs).
+ * Enrolls matching contacts (skipping only contacts currently active in this flow)
+ * and immediately processes due enrollments.
+ */
+export async function runCronWorkflow(
+  workflowId: string,
+  explicitContactIds?: string[]
+): Promise<{ enrolled: number; processed: number }> {
+  const wf = await db.workflow.findUnique({ where: { id: workflowId } });
+  if (!wf) {
+    throw new Error("Workflow not found");
+  }
+
+  let cfg: {
+    audience?: "all" | "group" | "tag";
+    groupId?: string;
+    tag?: string;
+  } = {};
+  try {
+    cfg = JSON.parse(wf.triggerConfig || "{}");
+  } catch {
+    cfg = {};
+  }
+
+  let contactIds: string[] = [];
+  if (explicitContactIds && explicitContactIds.length > 0) {
+    contactIds = explicitContactIds;
+  } else if (cfg.audience === "group" && cfg.groupId) {
+    const rows = await db.contactGroupAssignment.findMany({
+      where: { groupId: cfg.groupId, contact: { active: true } },
+      select: { contactId: true },
+      take: 500,
+    });
+    contactIds = rows.map((r) => r.contactId);
+  } else if (cfg.audience === "tag" && cfg.tag) {
+    const targetTag = cfg.tag.trim();
+    const candidates = await db.contact.findMany({
+      where: { active: true, tags: { contains: targetTag } },
+      select: { id: true, tags: true },
+      take: 1000,
+    });
+    contactIds = candidates
+      .filter((c) =>
+        c.tags
+          .split(",")
+          .map((t) => t.trim())
+          .includes(targetTag)
+      )
+      .slice(0, 500)
+      .map((c) => c.id);
+  } else {
+    const contacts = await db.contact.findMany({
+      where: { active: true },
+      select: { id: true },
+      take: 500,
+    });
+    contactIds = contacts.map((c) => c.id);
+  }
+
+  const graph = parseGraph(wf.steps);
+  const trig = findTrigger(graph);
+  const startId = trig ? nextNodeId(graph, trig.id) : null;
+  const immediateComplete = !startId;
+
+  let enrolled = 0;
+  for (const contactId of contactIds) {
+    const active = await db.automationEnrollment.findFirst({
+      where: { workflowId: wf.id, contactId, status: "active" },
+      select: { id: true },
+    });
+    if (active) continue;
+
+    await db.automationEnrollment.create({
+      data: {
+        workflowId: wf.id,
+        contactId,
+        currentNodeId: startId || "",
+        status: immediateComplete ? "completed" : "active",
+        dueAt: new Date(),
+      },
+    });
+    await db.workflow.update({
+      where: { id: wf.id },
+      data: {
+        enrolledCount: { increment: 1 },
+        completedCount: immediateComplete ? { increment: 1 } : undefined,
+      },
+    });
+    enrolled++;
+  }
+
+  const processed = await processDueEnrollments(Math.max(50, enrolled));
+  return { enrolled, processed };
 }
 
 interface EnrollmentWithRelations {
@@ -224,11 +411,19 @@ interface EnrollmentWithRelations {
 }
 
 async function contactHasTag(tags: string, tag: string): Promise<boolean> {
-  const list = tags ? tags.split(",").map((t) => t.trim()).filter(Boolean) : [];
+  const list = tags
+    ? tags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
   return list.includes(tag);
 }
 
-async function contactInGroup(contactId: string, groupId: string): Promise<boolean> {
+async function contactInGroup(
+  contactId: string,
+  groupId: string
+): Promise<boolean> {
   const row = await db.contactGroupAssignment.findUnique({
     where: { contactId_groupId: { contactId, groupId } },
     select: { id: true },
@@ -236,7 +431,10 @@ async function contactInGroup(contactId: string, groupId: string): Promise<boole
   return !!row;
 }
 
-async function contactSubmittedForm(contactId: string, formId: string): Promise<boolean> {
+async function contactSubmittedForm(
+  contactId: string,
+  formId: string
+): Promise<boolean> {
   const row = await db.formSubmission.findFirst({
     where: { contactId, formId },
     select: { id: true },
@@ -267,7 +465,7 @@ async function evaluateCondition(
   return data.logic === "or" ? results.some(Boolean) : results.every(Boolean);
 }
 
-/** Execute nodes starting from the enrollment's currentNodeId until a wait or end. */
+/** Execute nodes starting from the enrollment's currentNodeId until a wait/cron or end. */
 async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
   if (!en.workflow.sender || !en.contact) {
     await db.automationEnrollment.update({
@@ -282,7 +480,6 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
   let dueAt = new Date();
   let status: "active" | "completed" | "failed" = "active";
   let error: string | null = null;
-  // Guard against infinite loops in cyclic graphs.
   let iterations = 0;
 
   while (nodeId && iterations < 200) {
@@ -294,11 +491,46 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
       const data = node.data as WaitData;
       dueAt = addDelay(new Date(), data.amount, data.unit || "hours");
       nodeId = nextNodeId(graph, node.id);
-      break; // pause until dueAt
+      break;
+    }
+
+    if (node.type === "cron") {
+      const data = node.data as CronData;
+      const next = nextCronRun(data.expression || "0 9 * * *", new Date());
+      dueAt = next ?? addDelay(new Date(), 1, "days");
+      nodeId = nextNodeId(graph, node.id);
+      break;
     }
 
     if (node.type === "sendEmail") {
       const data = node.data as SendEmailData;
+      let subject = data.subject || "";
+      let content = data.content || "";
+      let contentType: EmailContentType = data.contentType || "markdown";
+      let preheader = data.preheader;
+      let fontFamily = data.fontFamily;
+
+      if (data.campaignId) {
+        const campaign = await db.campaign.findUnique({
+          where: { id: data.campaignId },
+          select: {
+            subject: true,
+            content: true,
+            contentType: true,
+            preheader: true,
+            fontFamily: true,
+          },
+        });
+        if (campaign) {
+          subject = campaign.subject;
+          content = campaign.content;
+          contentType =
+            campaign.contentType === "html" ? "html" : "markdown";
+          preheader = campaign.preheader ?? undefined;
+          fontFamily = campaign.fontFamily;
+        }
+      }
+
       const result = await sendCampaignEmail({
         sender: {
           email: en.workflow.sender.email,
@@ -307,10 +539,11 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
         },
         to: en.contact.email,
         name: en.contact.name,
-        subject: data.subject,
-        content: data.content,
-        contentType: data.contentType || "markdown",
-        preheader: data.preheader,
+        subject,
+        content,
+        contentType,
+        preheader,
+        fontFamily,
       });
       if (!result.ok) {
         status = "failed";
@@ -324,11 +557,59 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
 
     if (node.type === "sendTelegram") {
       const data = node.data as SendTelegramData;
-      const result = await sendTelegramMessage(en.contact.telegramChatId, data.message || "");
-      // Skipped (no token / no chat id) is NOT a failure — just move on.
+      const rendered = applyMergeTags(data.message || "", en.contact);
+      const result = await sendTelegramMessage(
+        en.contact.telegramChatId,
+        rendered
+      );
       if (!result.ok && !result.skipped) {
         status = "failed";
         error = (result.error || "Telegram send failed").slice(0, 500);
+        break;
+      }
+      nodeId = nextNodeId(graph, node.id);
+      dueAt = new Date();
+      continue;
+    }
+
+    if (node.type === "sendWebhook") {
+      const data = node.data as SendWebhookData;
+      const urlErr = validateWebhookUrl(data.url || "");
+      if (urlErr) {
+        status = "failed";
+        error = urlErr;
+        break;
+      }
+      const renderedMessage = applyMergeTags(data.message || "", en.contact);
+      try {
+        const res = await fetch(data.url.trim(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({
+            channel: data.channel || "webhook",
+            workflowId: en.workflowId,
+            contact: {
+              id: en.contact.id,
+              email: en.contact.email,
+              name: en.contact.name,
+              tags: en.contact.tags,
+              telegram: en.contact.telegram,
+            },
+            message: renderedMessage,
+            timestamp: new Date().toISOString(),
+          }),
+        });
+        if (!res.ok) {
+          status = "failed";
+          error = `Webhook HTTP ${res.status}`;
+          break;
+        }
+      } catch (err) {
+        status = "failed";
+        error = (
+          err instanceof Error ? err.message : "Webhook delivery failed"
+        ).slice(0, 500);
         break;
       }
       nodeId = nextNodeId(graph, node.id);
@@ -341,7 +622,10 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
       const tag = (data.tag || "").trim();
       if (tag) {
         const existing = en.contact.tags
-          ? en.contact.tags.split(",").map((t) => t.trim()).filter(Boolean)
+          ? en.contact.tags
+              .split(",")
+              .map((t) => t.trim())
+              .filter(Boolean)
           : [];
         if (!existing.includes(tag)) {
           existing.push(tag);
@@ -349,6 +633,7 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
             where: { id: en.contact.id },
             data: { tags: existing.join(",") },
           });
+          en.contact.tags = existing.join(",");
         }
       }
       nodeId = nextNodeId(graph, node.id);
@@ -361,13 +646,17 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
       const tag = (data.tag || "").trim();
       if (tag) {
         const existing = en.contact.tags
-          ? en.contact.tags.split(",").map((t) => t.trim()).filter(Boolean)
+          ? en.contact.tags
+              .split(",")
+              .map((t) => t.trim())
+              .filter(Boolean)
           : [];
         const next = existing.filter((t) => t !== tag);
         await db.contact.update({
           where: { id: en.contact.id },
           data: { tags: next.join(",") },
         });
+        en.contact.tags = next.join(",");
       }
       nodeId = nextNodeId(graph, node.id);
       dueAt = new Date();
@@ -379,7 +668,12 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
       if (data.groupId) {
         await db.contactGroupAssignment
           .upsert({
-            where: { contactId_groupId: { contactId: en.contact.id, groupId: data.groupId } },
+            where: {
+              contactId_groupId: {
+                contactId: en.contact.id,
+                groupId: data.groupId,
+              },
+            },
             create: { contactId: en.contact.id, groupId: data.groupId },
             update: {},
           })
@@ -394,7 +688,9 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
       const data = node.data as GroupData;
       if (data.groupId) {
         await db.contactGroupAssignment
-          .deleteMany({ where: { contactId: en.contact.id, groupId: data.groupId } })
+          .deleteMany({
+            where: { contactId: en.contact.id, groupId: data.groupId },
+          })
           .catch(() => {});
       }
       nodeId = nextNodeId(graph, node.id);
@@ -410,7 +706,6 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
       continue;
     }
 
-    // trigger node or unknown — just follow its outgoing edge.
     nodeId = nextNodeId(graph, node.id);
     dueAt = new Date();
   }
@@ -437,7 +732,6 @@ async function processEnrollment(en: EnrollmentWithRelations): Promise<void> {
 
 /**
  * Process every active enrollment whose dueAt is now or past.
- * Called by trigger handlers (immediate) and the automation-runner (periodic).
  */
 export async function processDueEnrollments(limit = 50): Promise<number> {
   const due = await db.automationEnrollment.findMany({
@@ -445,8 +739,21 @@ export async function processDueEnrollments(limit = 50): Promise<number> {
     take: limit,
     orderBy: { dueAt: "asc" },
     include: {
-      workflow: { include: { sender: { select: { email: true, fromName: true, passwordEnc: true } } } },
-      contact: { select: { id: true, email: true, name: true, tags: true, telegram: true, telegramChatId: true } },
+      workflow: {
+        include: {
+          sender: { select: { email: true, fromName: true, passwordEnc: true } },
+        },
+      },
+      contact: {
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          tags: true,
+          telegram: true,
+          telegramChatId: true,
+        },
+      },
     },
   });
 

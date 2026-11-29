@@ -148,11 +148,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </Link>
         ) : (
           <div className="rounded-lg border border-sidebar-border bg-sidebar-accent/40 p-3 flex flex-col gap-2">
-            <div className="text-xs text-sidebar-foreground/80">
-              Free plan &middot; Bring your own Gmail
+            <div className="text-xs font-medium text-sidebar-foreground/85">
+              Self-hosted MailCast
             </div>
-            <div className="text-[11px] text-sidebar-foreground/50">
-              Rate-limited to 4 emails/sec.
+            <div className="text-[11px] text-sidebar-foreground/55 leading-snug">
+              Own your Gmail SMTP, contacts &amp; Telegram flows.
             </div>
             <Link
               href="/"

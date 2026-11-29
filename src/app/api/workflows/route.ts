@@ -8,6 +8,8 @@ const VALID_TRIGGERS = new Set([
   "contact_added",
   "contact_tagged",
   "contact_added_to_group",
+  "telegram_start",
+  "cron",
   "manual",
 ]);
 

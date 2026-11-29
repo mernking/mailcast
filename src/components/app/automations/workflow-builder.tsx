@@ -1,23 +1,5 @@
 "use client";
 
-/**
- * Visual workflow builder using @xyflow/react (React Flow v13).
- *
- * Layout
- *   - Top bar: back button, inline name input, sender select, enabled switch,
- *     save button.
- *   - Main: React Flow canvas (left, flex-1) + right property panel (w-80 /
- *     w-96). On small screens the panel stacks below the canvas.
- *
- * State
- *   - nodes / edges are managed with useNodesState / useEdgesState.
- *   - The selected node id is tracked locally; the property panel reads the
- *     full node object from `nodes` so any edit re-renders both the panel and
- *     the on-canvas summary.
- *   - On save we serialize the graph + the denormalized trigger / triggerConfig
- *     and POST (new) or PATCH (existing) `/api/workflows/[id]`.
- */
-
 import "@xyflow/react/dist/style.css";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -28,20 +10,20 @@ import {
   BackgroundVariant,
   MiniMap,
   Controls,
-  Panel,
+  MarkerType,
   addEdge,
   useNodesState,
   useEdgesState,
   useReactFlow,
   type Connection,
   type Edge,
+  type IsValidConnection,
   type NodeTypes,
   type OnConnect,
 } from "@xyflow/react";
 import { toast } from "sonner";
 import { ArrowLeft, Loader2, Save, Send } from "lucide-react";
 
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -55,21 +37,25 @@ import {
 
 import { useFetch, apiFetch } from "../use-api";
 import { nodeTypes as flowNodeTypes } from "./flow-nodes";
-import { PropertyPanel, type Option } from "./property-panel";
+import { NodeLibrary } from "./node-library";
 import {
+  PropertyPanel,
+  type CampaignOption,
+  type Option,
+  type TelegramStatusInfo,
+} from "./property-panel";
+import {
+  NODE_META,
   defaultDataFor,
   genId,
   type AnyNodeData,
+  type FlowEdge,
   type FlowGraph,
   type FlowNode,
   type NodeType,
   type TriggerData,
   type WorkflowTrigger,
 } from "./node-types";
-
-// ---------------------------------------------------------------------------
-// Sender + form + group option types (fetched separately for selects).
-// ---------------------------------------------------------------------------
 
 interface Sender {
   id: string;
@@ -90,32 +76,78 @@ interface WorkflowDetail {
   id: string;
   name: string;
   trigger: WorkflowTrigger;
-  triggerConfig: { formId?: string; tag?: string; groupId?: string };
+  triggerConfig: Record<string, unknown>;
   senderId: string;
   enabled: boolean;
   steps: FlowGraph;
 }
 
-// ---------------------------------------------------------------------------
-// Public component.
-// ---------------------------------------------------------------------------
+function buildEdgeObject(
+  source: string,
+  target: string,
+  sourceHandle?: string,
+  targetHandle?: string
+): Edge {
+  return {
+    id: genId("edge"),
+    source,
+    target,
+    sourceHandle: sourceHandle || undefined,
+    targetHandle: targetHandle || undefined,
+    type: "smoothstep",
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      width: 16,
+      height: 16,
+    },
+    ...(sourceHandle === "true"
+      ? {
+          style: { stroke: "oklch(0.65 0.2 145)", strokeWidth: 2 },
+        }
+      : sourceHandle === "false"
+        ? {
+            style: {
+              stroke: "var(--muted-foreground)",
+              strokeWidth: 2,
+              strokeDasharray: "4 4",
+            },
+          }
+        : { style: { stroke: "var(--foreground)", strokeWidth: 2 } }),
+  };
+}
 
 export function WorkflowBuilder({
   workflowId,
+  initialFormId,
   onSaved,
   onClose,
 }: {
   workflowId: string | null;
+  initialFormId?: string | null;
   onSaved?: () => void;
   onClose?: () => void;
 }) {
   const isNew = workflowId === "new";
+  const { data: wfData } = useFetch<WorkflowDetail | null>(
+    isNew ? null : workflowId ? `/api/workflows/${workflowId}` : null
+  );
+
+  if (!isNew && (!wfData || wfData.id !== workflowId)) {
+    return (
+      <div className="flex items-center justify-center h-[calc(100vh-8rem)]">
+        <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
 
   return (
     <ReactFlowProvider>
       <BuilderInner
+        key={`${workflowId || "none"}:${wfData?.id || "new"}:${initialFormId || ""}`}
         workflowId={isNew ? null : workflowId}
         isNew={isNew}
+        initialWorkflow={isNew ? null : wfData ?? null}
+        initialFormId={initialFormId}
         onSaved={onSaved}
         onClose={onClose}
       />
@@ -123,131 +155,134 @@ export function WorkflowBuilder({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Inner component — wraps everything that needs the React Flow context.
-// ---------------------------------------------------------------------------
+function makeSeedTrigger(initialFormId?: string | null): FlowNode {
+  const trigId = genId("node");
+  const data: TriggerData = initialFormId
+    ? { triggerType: "form_submit", config: { formId: initialFormId } }
+    : { triggerType: "manual", config: {} };
+  return {
+    id: trigId,
+    type: "trigger",
+    position: { x: 0, y: 0 },
+    data: data as unknown as AnyNodeData,
+    selected: true,
+  };
+}
+
+function buildInitialNodes(
+  isNew: boolean,
+  initialWorkflow: WorkflowDetail | null,
+  initialFormId?: string | null
+): FlowNode[] {
+  if (isNew || !initialWorkflow) {
+    return [makeSeedTrigger(initialFormId)];
+  }
+  const graph = initialWorkflow.steps || { nodes: [], edges: [] };
+  let nextNodes = (graph.nodes || []).filter(Boolean) as FlowNode[];
+  if (!nextNodes.some((n) => n.type === "trigger")) {
+    nextNodes = [makeSeedTrigger(null), ...nextNodes];
+  }
+  return nextNodes.map((n) => ({
+    ...n,
+    data: (n.data || defaultDataFor(n.type)) as AnyNodeData,
+  }));
+}
+
+function buildInitialEdges(
+  isNew: boolean,
+  initialWorkflow: WorkflowDetail | null
+): Edge[] {
+  if (isNew || !initialWorkflow) return [];
+  const graph = initialWorkflow.steps || { nodes: [], edges: [] };
+  return (graph.edges || []).filter(Boolean).map((e) => ({
+    ...buildEdgeObject(e.source, e.target, e.sourceHandle, e.targetHandle),
+    id: e.id || genId("edge"),
+  }));
+}
 
 function BuilderInner({
   workflowId,
   isNew,
+  initialWorkflow,
+  initialFormId,
   onSaved,
   onClose,
 }: {
   workflowId: string | null;
   isNew: boolean;
+  initialWorkflow: WorkflowDetail | null;
+  initialFormId?: string | null;
   onSaved?: () => void;
   onClose?: () => void;
 }) {
-  // Workflow name + sender + enabled (top-bar state).
-  const [name, setName] = useState<string>(isNew ? "Untitled workflow" : "");
-  const [senderId, setSenderId] = useState<string>("");
-  const [enabled, setEnabled] = useState<boolean>(true);
+  const [name, setName] = useState<string>(() =>
+    isNew
+      ? initialFormId
+        ? "Form signup automation"
+        : "Untitled workflow"
+      : initialWorkflow?.name || ""
+  );
+  const [senderId, setSenderId] = useState<string>(
+    () => initialWorkflow?.senderId || ""
+  );
+  const [enabled, setEnabled] = useState<boolean>(
+    () => initialWorkflow?.enabled ?? true
+  );
   const [saving, setSaving] = useState<boolean>(false);
-  const [hydrated, setHydrated] = useState<boolean>(isNew);
 
-  // Nodes + edges state for the canvas.
-  const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-
-  // Selected node id (drives the right-side panel).
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [initialNodes] = useState<FlowNode[]>(() =>
+    buildInitialNodes(isNew, initialWorkflow, initialFormId)
+  );
+  const [initialEdges] = useState<Edge[]>(() =>
+    buildInitialEdges(isNew, initialWorkflow)
+  );
+  const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(initialNodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialEdges);
+  const [selectedId, setSelectedId] = useState<string | null>(() =>
+    isNew ? initialNodes[0]?.id ?? null : null
+  );
 
   const reactFlow = useReactFlow();
 
-  // ----- Load existing workflow on mount ----------------------------------
-
-  const { data: wfData } = useFetch<WorkflowDetail | null>(
-    isNew ? null : workflowId ? `/api/workflows/${workflowId}` : null,
-  );
-
   useEffect(() => {
-    if (isNew) {
-      // For a new workflow, seed with a single trigger node centered.
-      const trigId = genId("node");
-      const seed: FlowNode[] = [
-        {
-          id: trigId,
-          type: "trigger",
-          position: { x: 0, y: 0 },
-          data: defaultDataFor("trigger"),
-          selected: true,
-        },
-      ];
-      setNodes(seed);
-      setSelectedId(trigId);
-      setHydrated(true);
-      return;
+    if (!isNew && initialWorkflow) {
+      const raf = requestAnimationFrame(() => {
+        reactFlow.fitView({ padding: 0.35, duration: 200 });
+      });
+      return () => cancelAnimationFrame(raf);
     }
-  }, [isNew, setNodes]);
-
-  useEffect(() => {
-    if (!wfData || isNew) return;
-    setName(wfData.name);
-    setSenderId(wfData.senderId);
-    setEnabled(wfData.enabled);
-    const graph = wfData.steps || { nodes: [], edges: [] };
-    // Ensure a trigger node exists; if missing, add one.
-    let nextNodes = (graph.nodes || []).filter(Boolean) as FlowNode[];
-    const hasTrigger = nextNodes.some((n) => n.type === "trigger");
-    if (!hasTrigger) {
-      const trigId = genId("node");
-      nextNodes = [
-        {
-          id: trigId,
-          type: "trigger",
-          position: { x: 0, y: 0 },
-          data: defaultDataFor("trigger"),
-        },
-        ...nextNodes,
-      ];
-    }
-    // Normalize data — every node gets a fresh `data` if missing.
-    nextNodes = nextNodes.map((n) => ({
-      ...n,
-      data: (n.data || defaultDataFor(n.type)) as AnyNodeData,
-      // Type-cast to satisfy React Flow's Node<FlowNode> shape.
-    })) as FlowNode[];
-    const nextEdges = (graph.edges || []).filter(Boolean) as unknown as Edge[];
-    setNodes(nextNodes);
-    setEdges(nextEdges);
-    setSelectedId(null);
-    setHydrated(true);
-    // Fit view once nodes have been measured.
-    requestAnimationFrame(() => {
-      reactFlow.fitView({ padding: 0.4, duration: 200 });
-    });
-  }, [wfData, isNew, setNodes, setEdges, reactFlow]);
-
-  // ----- Option fetches for selects --------------------------------------
+  }, [isNew, initialWorkflow, reactFlow]);
 
   const { data: senders } = useFetch<Sender[]>("/api/senders");
   const { data: forms } = useFetch<Form[]>("/api/forms");
-  const { data: groups } = useFetch<Group[] | { error: string }>(
-    "/api/groups",
-  );
+  const { data: groups } = useFetch<Group[] | { error: string }>("/api/groups");
+  const { data: campaigns } = useFetch<CampaignOption[]>("/api/campaigns");
+  const { data: telegramStatus } =
+    useFetch<TelegramStatusInfo>("/api/settings/telegram");
+
+  // Preselect first sender for a new workflow when loaded
+  const effectiveSenderId =
+    senderId || (isNew && senders && senders.length > 0 ? senders[0].id : "");
 
   const formOptions: Option[] = useMemo(
     () => (forms || []).map((f) => ({ id: f.id, name: f.name })),
-    [forms],
+    [forms]
   );
   const groupOptions: Option[] = useMemo(() => {
     if (!groups || !Array.isArray(groups)) return [];
     return (groups as Group[]).map((g) => ({ id: g.id, name: g.name }));
   }, [groups]);
   const senderOptions = senders || [];
-
-  // ----- Derived: has trigger? selected node? ----------------------------
+  const campaignOptions = Array.isArray(campaigns) ? campaigns : [];
 
   const hasTrigger = useMemo(
     () => nodes.some((n) => n.type === "trigger"),
-    [nodes],
+    [nodes]
   );
   const selectedNode = useMemo(
-    () => (selectedId ? (nodes.find((n) => n.id === selectedId) || null) : null),
-    [nodes, selectedId],
+    () => (selectedId ? nodes.find((n) => n.id === selectedId) || null : null),
+    [nodes, selectedId]
   );
-
-  // ----- Node + edge mutation callbacks ----------------------------------
 
   const updateNodeData = useCallback(
     (id: string, partial: Record<string, unknown>) => {
@@ -255,127 +290,144 @@ function BuilderInner({
         prev.map((n) =>
           n.id === id
             ? { ...n, data: { ...n.data, ...partial } as AnyNodeData }
-            : n,
-        ),
+            : n
+        )
       );
     },
-    [setNodes],
+    [setNodes]
+  );
+
+  const connectNodes = useCallback(
+    (sourceId: string, targetId: string, sourceHandle?: string) => {
+      if (sourceId === targetId) return;
+      const newEdge = buildEdgeObject(sourceId, targetId, sourceHandle);
+      setEdges((prev) => {
+        const filtered = prev.filter((e) => {
+          if (e.source !== sourceId) return true;
+          return sourceHandle
+            ? e.sourceHandle !== sourceHandle
+            : Boolean(e.sourceHandle && e.sourceHandle !== "out");
+        });
+        return addEdge(newEdge, filtered);
+      });
+    },
+    [setEdges]
+  );
+
+  const disconnectEdge = useCallback(
+    (edgeId: string) => {
+      setEdges((prev) => prev.filter((e) => e.id !== edgeId));
+    },
+    [setEdges]
   );
 
   const addNode = useCallback(
     (type: NodeType) => {
       const id = genId("node");
+      const anchor = selectedNode || nodes[nodes.length - 1] || null;
+      const baseX = anchor?.position?.x ?? 0;
+      const baseY =
+        (anchor?.position?.y ??
+          (nodes.length
+            ? Math.max(...nodes.map((n) => n.position?.y ?? 0))
+            : 0)) + 165;
 
-      // Stack the new node below the bottom-most node (top-down flow), at the
-      // average x so a linear chain reads cleanly. The fitView call below keeps
-      // everything on-screen so handles stay reachable.
-      const ys = nodes.map((n) => n.position?.y ?? 0);
-      const xs = nodes.map((n) => n.position?.x ?? 0);
-      const baseY = ys.length ? Math.max(...ys) : 0;
-      const baseX = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
       const newNode: FlowNode = {
         id,
         type,
-        position: { x: Math.round(baseX), y: baseY + 170 },
+        position: { x: Math.round(baseX), y: Math.round(baseY) },
         data: defaultDataFor(type),
         selected: true,
       };
-      setNodes((prev) =>
-        [...prev.map((n) => ({ ...n, selected: false })), newNode] as FlowNode[],
-      );
+
+      setNodes((prev) => [
+        ...prev.map((n) => ({ ...n, selected: false })),
+        newNode,
+      ]);
       setSelectedId(id);
 
-      // Re-fit the view so the new node (and every existing handle) stays
-      // on-screen and draggable. Without this, stacked nodes fall below the
-      // canvas and their handles become unreachable — which breaks connections.
-      // A short setTimeout lets React commit + lay out the new node before
-      // fitView measures it (rAF could race with the commit).
+      // Auto-connect from selected single-output node if it doesn't already have an outgoing edge
+      if (
+        anchor &&
+        type !== "trigger" &&
+        anchor.type !== "condition" &&
+        !edges.some((e) => e.source === anchor.id && !e.sourceHandle)
+      ) {
+        setEdges((prev) => addEdge(buildEdgeObject(anchor.id, id), prev));
+      }
+
       setTimeout(() => {
-        reactFlow.fitView({ duration: 250 });
+        reactFlow.fitView({ padding: 0.35, duration: 220 });
       }, 60);
     },
-    [nodes, setNodes, reactFlow],
+    [nodes, edges, selectedNode, setNodes, setEdges, reactFlow]
   );
 
   const deleteNode = useCallback(
     (id: string) => {
       setNodes((prev) => prev.filter((n) => n.id !== id));
       setEdges((prev) =>
-        prev.filter((e) => e.source !== id && e.target !== id),
+        prev.filter((e) => e.source !== id && e.target !== id)
       );
       setSelectedId((cur) => (cur === id ? null : cur));
     },
-    [setNodes, setEdges],
+    [setNodes, setEdges]
+  );
+
+  const isValidConnection: IsValidConnection = useCallback(
+    (connection) => {
+      if (!connection.source || !connection.target) return false;
+      if (connection.source === connection.target) return false;
+      const targetNode = nodes.find((n) => n.id === connection.target);
+      if (!targetNode || targetNode.type === "trigger") return false;
+      return true;
+    },
+    [nodes]
   );
 
   const onConnect: OnConnect = useCallback(
     (connection: Connection) => {
-      // Build an edge id that encodes the source handle so the engine can
-      // resolve the right branch for condition nodes.
-      const id = genId("edge");
-      const newEdge: Edge = {
-        id,
-        source: connection.source,
-        target: connection.target,
-        sourceHandle: connection.sourceHandle ?? undefined,
-        targetHandle: connection.targetHandle ?? undefined,
-        type: "smoothstep",
-        // For condition true/false branches, color the edge so the user can
-        // see at a glance which branch is which.
-        ...(connection.sourceHandle === "true"
-          ? {
-              style: { stroke: "oklch(0.65 0.2 145)", strokeWidth: 2 },
-            }
-          : connection.sourceHandle === "false"
-            ? {
-                style: { stroke: "var(--muted-foreground)", strokeWidth: 2, strokeDasharray: "4 4" },
-              }
-            : { style: { stroke: "var(--foreground)", strokeWidth: 2 } }),
-      };
-      setEdges((prev) =>
-        addEdge(newEdge, prev.filter((e) => e.id !== newEdge.id)),
+      if (!connection.source || !connection.target) return;
+      connectNodes(
+        connection.source,
+        connection.target,
+        connection.sourceHandle ?? undefined
       );
     },
-    [setEdges],
+    [connectNodes]
   );
 
-  // Clicking a node selects it; clicking the pane clears the selection.
   const onNodeClick = useCallback(
     (_e: React.MouseEvent, node: FlowNode) => {
       setSelectedId(node.id);
       setNodes((prev) =>
-        prev.map((n) => ({ ...n, selected: n.id === node.id })) as FlowNode[],
+        prev.map((n) => ({ ...n, selected: n.id === node.id }))
       );
     },
-    [setNodes],
+    [setNodes]
   );
+
   const onPaneClick = useCallback(() => {
     setSelectedId(null);
-    setNodes((prev) =>
-      prev.map((n) => ({ ...n, selected: false })) as FlowNode[],
-    );
+    setNodes((prev) => prev.map((n) => ({ ...n, selected: false })));
   }, [setNodes]);
-
-  // ----- Save -------------------------------------------------------------
 
   const handleSave = async () => {
     if (!name.trim()) {
       toast.error("Name is required");
       return;
     }
-    if (!senderId) {
+    if (!effectiveSenderId) {
       toast.error("Choose a sender");
       return;
     }
     setSaving(true);
     try {
-      // Find trigger node + derive denormalized trigger fields.
       const trigNode = nodes.find((n) => n.type === "trigger");
       let trigger: WorkflowTrigger = "manual";
-      let triggerConfig: { formId?: string; tag?: string; groupId?: string } =
-        {};
+      let triggerConfig: Record<string, unknown> = {};
       if (trigNode) {
-        const td = trigNode.data as TriggerData;
+        const td = trigNode.data as unknown as TriggerData;
         trigger = td.triggerType || "manual";
         triggerConfig = td.config || {};
       }
@@ -400,20 +452,19 @@ function BuilderInner({
         name: name.trim(),
         trigger,
         triggerConfig,
-        senderId,
+        senderId: effectiveSenderId,
         steps: graph,
         enabled,
       };
 
       if (isNew) {
-        const created = await apiFetch<{ id: string }>("/api/workflows", {
+        await apiFetch<{ id: string }>("/api/workflows", {
           method: "POST",
           body: JSON.stringify(payload),
         });
         toast.success("Workflow created");
         onSaved?.();
         onClose?.();
-        void created;
       } else if (workflowId) {
         await apiFetch(`/api/workflows/${workflowId}`, {
           method: "PATCH",
@@ -424,28 +475,20 @@ function BuilderInner({
         onClose?.();
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to save workflow");
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save workflow"
+      );
     } finally {
       setSaving(false);
     }
   };
-
-  // ----- Render -----------------------------------------------------------
-
-  if (!hydrated) {
-    return (
-      <div className="flex items-center justify-center h-[calc(100vh-8rem)]">
-        <Loader2 className="size-5 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
 
   return (
     <div className="flex flex-col h-[calc(100vh-7rem)] gap-3">
       <TopBar
         name={name}
         onName={setName}
-        senderId={senderId}
+        senderId={effectiveSenderId}
         onSenderId={setSenderId}
         senders={senderOptions}
         enabled={enabled}
@@ -456,24 +499,40 @@ function BuilderInner({
         isNew={isNew}
       />
 
-      <div className="flex flex-1 flex-col-reverse md:flex-row gap-3 min-h-0">
-        {/* Canvas */}
-        <div className="flex-1 min-h-[480px] rounded-xl border bg-card overflow-hidden relative">
+      <div className="flex flex-1 flex-col lg:flex-row gap-3 min-h-0">
+        {/* Left Node Library */}
+        <div className="w-full lg:w-64 shrink-0 rounded-xl border bg-card overflow-hidden max-h-[260px] lg:max-h-none">
+          <NodeLibrary
+            onAddNode={addNode}
+            hasTrigger={hasTrigger}
+            selectedNodeLabel={
+              selectedNode ? NODE_META[selectedNode.type]?.label : null
+            }
+          />
+        </div>
+
+        {/* Center React Flow Canvas */}
+        <div className="flex-1 min-h-[420px] rounded-xl border bg-card overflow-hidden relative">
           <ReactFlow
             nodes={nodes}
             edges={edges}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            isValidConnection={isValidConnection}
+            connectionRadius={40}
             onNodeClick={onNodeClick}
             onPaneClick={onPaneClick}
             nodeTypes={flowNodeTypes as unknown as NodeTypes}
             fitView
-            fitViewOptions={{ padding: 0.4 }}
-            minZoom={0.4}
+            fitViewOptions={{ padding: 0.35 }}
+            minZoom={0.35}
             maxZoom={1.6}
             proOptions={{ hideAttribution: true }}
-            defaultEdgeOptions={{ type: "smoothstep" }}
+            defaultEdgeOptions={{
+              type: "smoothstep",
+              markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+            }}
             deleteKeyCode={["Backspace", "Delete"]}
             className="bg-background"
           >
@@ -492,21 +551,24 @@ function BuilderInner({
               nodeStrokeWidth={2}
             />
             <Controls className="!bg-card !border !rounded-md !shadow-sm" />
-            <Panel position="top-left" className="!m-2">
-              <MobileHint />
-            </Panel>
           </ReactFlow>
         </div>
 
-        {/* Right panel */}
-        <div className="w-full md:w-96 shrink-0 rounded-xl border bg-card overflow-hidden min-h-[300px] md:min-h-0">
+        {/* Right Property Inspector */}
+        <div className="w-full lg:w-88 shrink-0 rounded-xl border bg-card overflow-hidden min-h-[280px] lg:min-h-0">
           <PropertyPanel
             selectedNode={selectedNode}
+            nodes={nodes}
+            edges={edges as unknown as FlowEdge[]}
             forms={formOptions}
             groups={groupOptions}
+            campaigns={campaignOptions}
+            telegramStatus={telegramStatus}
             updateNodeData={updateNodeData}
             onDeleteNode={deleteNode}
             onAddNode={addNode}
+            onConnectNodes={connectNodes}
+            onDisconnectEdge={disconnectEdge}
             hasTrigger={hasTrigger}
           />
         </div>
@@ -514,10 +576,6 @@ function BuilderInner({
     </div>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Top bar.
-// ---------------------------------------------------------------------------
 
 function TopBar({
   name,
@@ -550,7 +608,7 @@ function TopBar({
         <Button
           variant="ghost"
           size="sm"
-          className="rounded-full shrink-0 text-muted-foreground"
+          className="rounded-lg shrink-0 text-muted-foreground"
           onClick={onClose}
         >
           <ArrowLeft className="size-4" /> All workflows
@@ -559,7 +617,7 @@ function TopBar({
           value={name}
           onChange={(e) => onName(e.target.value)}
           placeholder="Workflow name"
-          className="h-8 max-w-xs border-transparent bg-transparent focus-visible:border-input px-2"
+          className="h-8 max-w-xs border-transparent bg-transparent focus-visible:border-input px-2 font-medium"
         />
       </div>
 
@@ -567,7 +625,7 @@ function TopBar({
         <div className="flex items-center gap-2">
           <Send className="size-3.5 text-muted-foreground" />
           <Select value={senderId} onValueChange={onSenderId}>
-            <SelectTrigger size="sm" className="h-8 w-48">
+            <SelectTrigger size="sm" className="h-8 w-52">
               <SelectValue
                 placeholder={
                   senders.length === 0 ? "No senders" : "Pick sender"
@@ -594,10 +652,14 @@ function TopBar({
           <span className="text-xs text-muted-foreground">
             {enabled ? "Enabled" : "Paused"}
           </span>
-          <Switch checked={enabled} onCheckedChange={onEnabled} aria-label="Toggle workflow enabled" />
+          <Switch
+            checked={enabled}
+            onCheckedChange={onEnabled}
+            aria-label="Toggle workflow enabled"
+          />
         </div>
 
-        <Button onClick={onSave} disabled={saving} className="rounded-full">
+        <Button onClick={onSave} disabled={saving} className="rounded-lg">
           {saving ? (
             <Loader2 className="size-4 animate-spin" />
           ) : (
@@ -610,35 +672,28 @@ function TopBar({
   );
 }
 
-function MobileHint() {
-  return (
-    <div className="md:hidden rounded-md border bg-card/95 px-2 py-1 text-[10px] text-muted-foreground shadow-sm backdrop-blur">
-      Best viewed on a larger screen
-    </div>
-  );
-}
-
-/** Pick a warm tone for each node type for the minimap. */
 function miniColorFor(type: NodeType): string {
   switch (type) {
     case "trigger":
-      return "oklch(0.78 0.18 80)"; // amber
+    case "cron":
+      return "oklch(0.78 0.18 80)";
     case "sendEmail":
-      return "oklch(0.65 0.2 145)"; // green
+      return "oklch(0.65 0.2 145)";
     case "sendTelegram":
-      return "oklch(0.6 0.04 250)"; // slate
-    case "wait":
-      return "oklch(0.7 0.01 85)"; // stone
+      return "oklch(0.68 0.14 230)";
+    case "sendWebhook":
     case "addTag":
-      return "oklch(0.6 0.15 180)"; // teal
+      return "oklch(0.6 0.15 180)";
+    case "wait":
+      return "oklch(0.7 0.01 85)";
     case "removeTag":
-      return "oklch(0.7 0.18 50)"; // orange
+      return "oklch(0.7 0.18 50)";
     case "addToGroup":
-      return "oklch(0.6 0.18 320)"; // muted purple
+      return "oklch(0.6 0.18 320)";
     case "removeFromGroup":
-      return "oklch(0.65 0.2 0)"; // muted rose
+      return "oklch(0.65 0.2 0)";
     case "condition":
-      return "oklch(0.7 0.2 25)"; // rose
+      return "oklch(0.7 0.2 25)";
     default:
       return "oklch(0.7 0.01 85)";
   }

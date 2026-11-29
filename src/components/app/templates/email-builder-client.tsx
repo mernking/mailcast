@@ -199,9 +199,26 @@ export function EmailBuilderClient({
     () => doc.blocks[0]?.id ?? null
   );
   const [leftTab, setLeftTab] = useState<"blocks" | "templates">("blocks");
+  const [templateCategory, setTemplateCategory] = useState<string>("All");
   const [inspectorTab, setInspectorTab] = useState<"block" | "theme">("block");
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [activeDragLabel, setActiveDragLabel] = useState<string | null>(null);
+
+  const templateCategories = useMemo(
+    () => [
+      "All",
+      ...Array.from(new Set(EMAIL_STARTER_TEMPLATES.map((t) => t.category))),
+    ],
+    []
+  );
+
+  const filteredStarterTemplates = useMemo(
+    () =>
+      templateCategory === "All"
+        ? EMAIL_STARTER_TEMPLATES
+        : EMAIL_STARTER_TEMPLATES.filter((t) => t.category === templateCategory),
+    [templateCategory]
+  );
 
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplateSummary[]>([]);
   const [loadingTemplates, setLoadingTemplates] = useState(false);
@@ -697,29 +714,63 @@ export function EmailBuilderClient({
                 <div className="flex flex-col gap-4">
                   <div className="flex flex-col gap-2">
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Starter Layouts
+                      Starter Layouts ({filteredStarterTemplates.length})
                     </div>
-                    {EMAIL_STARTER_TEMPLATES.map((tpl) => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => loadStarterTemplate(tpl.document, tpl.name)}
-                        className="flex flex-col gap-1 rounded-lg border bg-background p-2.5 text-left transition-colors hover:border-foreground/40 hover:bg-muted/30 disabled:opacity-50"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-foreground">
-                            {tpl.name}
-                          </span>
-                          <span className="text-[10px] text-muted-foreground">
+                    <div className="flex flex-wrap gap-1">
+                      {templateCategories.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setTemplateCategory(cat)}
+                          className={cn(
+                            "rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors whitespace-nowrap",
+                            templateCategory === cat
+                              ? "border-foreground bg-foreground text-background"
+                              : "border-border bg-background text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                    {filteredStarterTemplates.map((tpl) => {
+                      const t = tpl.document.theme;
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => loadStarterTemplate(tpl.document, tpl.name)}
+                          className="flex flex-col gap-1.5 rounded-lg border bg-background p-2.5 text-left transition-colors hover:border-foreground/40 hover:bg-muted/30 disabled:opacity-50"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-foreground truncate">
+                              {tpl.name}
+                            </span>
+                            <span className="flex items-center gap-1 shrink-0" aria-hidden>
+                              <span
+                                className="size-2.5 rounded-full border border-border"
+                                style={{ backgroundColor: t.canvasBg }}
+                              />
+                              <span
+                                className="size-2.5 rounded-full border border-border"
+                                style={{ backgroundColor: t.cardBg }}
+                              />
+                              <span
+                                className="size-2.5 rounded-full border border-border"
+                                style={{ backgroundColor: t.accentColor }}
+                              />
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground leading-snug">
+                            {tpl.description}
+                          </p>
+                          <span className="text-[10px] text-muted-foreground/80">
                             {tpl.category}
                           </span>
-                        </div>
-                        <p className="text-[11px] text-muted-foreground leading-snug">
-                          {tpl.description}
-                        </p>
-                      </button>
-                    ))}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   <div className="flex flex-col gap-2 border-t pt-3">

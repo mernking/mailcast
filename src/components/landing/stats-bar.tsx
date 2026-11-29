@@ -2,22 +2,29 @@
 
 import { Reveal } from "./reveal";
 
-const STATS = [
+const STATS: ReadonlyArray<{
+  value: string;
+  label: string;
+  sub: string;
+  accent?: boolean;
+}> = [
   {
-    value: "99.5%",
-    label: "Delivery rate",
+    value: "100%",
+    label: "Self-hosted ownership",
+    sub: "Your Postgres database, keys & list",
     accent: true,
   },
   {
-    value: "500 / day",
-    label: "Gmail free limit",
-    sub: "Workspace ~2,000/day",
+    value: "500–2,000/day",
+    label: "Native Gmail throughput",
+    sub: "Sent individually with merge tags",
   },
   {
-    value: "0 setup",
-    label: "Bring your own app password",
+    value: "Email + TG",
+    label: "Multi-channel workflows",
+    sub: "Cron jobs, forms, webhooks & conditions",
   },
-] as const;
+];
 
 export function StatsBar() {
   return (
@@ -28,11 +35,11 @@ export function StatsBar() {
             {STATS.map((stat) => (
               <div
                 key={stat.label}
-                className="flex flex-col items-center justify-center px-6 py-10 text-center md:py-12"
+                className="flex flex-col items-center justify-center px-6 py-9 text-center md:py-11"
               >
                 <dd
                   className={
-                    "font-serif text-4xl tracking-tight md:text-5xl " +
+                    "font-serif text-3xl tracking-tight md:text-4xl tabular-nums " +
                     (stat.accent ? "text-chart-1" : "text-foreground")
                   }
                 >
@@ -41,11 +48,9 @@ export function StatsBar() {
                 <dt className="mt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   {stat.label}
                 </dt>
-                {"sub" in stat && stat.sub ? (
-                  <dd className="mt-1 text-xs text-muted-foreground/80">
-                    {stat.sub}
-                  </dd>
-                ) : null}
+                <dd className="mt-1 text-xs text-muted-foreground/80">
+                  {stat.sub}
+                </dd>
               </div>
             ))}
           </dl>

@@ -102,4 +102,5 @@ export const NEW_FORM_DEFAULTS: Omit<FormFull, "id" | "createdAt" | "updatedAt" 
   accentColor: "#1a1a1a",
   backgroundColor: "#ffffff",
   textColor: "#1a1a1a",
+  linkedGroup: null,
 };

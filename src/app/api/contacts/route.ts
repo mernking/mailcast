@@ -145,6 +145,33 @@ export async function POST(req: NextRequest) {
           where: { contactId: contact.id, groupId: { in: toRemove } },
         }),
       ]);
+      if (toAdd.length > 0) {
+        try {
+          const { enrollContact } = await import("@/lib/automation");
+          for (const groupId of toAdd) {
+            await enrollContact(contact.id, "contact_added_to_group", { groupId });
+          }
+        } catch {
+          /* best-effort */
+        }
+      }
+    }
+
+    try {
+      const { enrollContact, processDueEnrollments } = await import(
+        "@/lib/automation"
+      );
+      if (!existing) {
+        await enrollContact(contact.id, "contact_added", {});
+      }
+      if (cleanTags) {
+        for (const tag of cleanTags.split(",").map((t) => t.trim()).filter(Boolean)) {
+          await enrollContact(contact.id, "contact_tagged", { tag });
+        }
+      }
+      await processDueEnrollments();
+    } catch {
+      /* automation enrollment is best-effort */
     }
 
     return NextResponse.json(contact, { status: 201 });

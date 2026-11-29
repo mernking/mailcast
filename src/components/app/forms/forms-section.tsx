@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
+import Link from "next/link";
 import {
   Plus,
   Pencil,
@@ -10,6 +11,7 @@ import {
   Trash2,
   RectangleHorizontal,
   Loader2,
+  Workflow,
 } from "lucide-react";
 import { useFetch, apiFetch, fmtDate } from "../use-api";
 import { SectionHeading } from "../section-heading";
@@ -33,9 +35,20 @@ import { SubmissionsDialog } from "./submissions-dialog";
 import { FormPreview } from "./form-preview";
 import type { FormSummary } from "./types";
 
+interface WorkflowSummary {
+  id: string;
+  name: string;
+  trigger: string;
+  triggerConfig: { formId?: string };
+  enabled: boolean;
+}
+
 export function FormsSection() {
   const { data, loading, refetch } = useFetch<FormSummary[]>("/api/forms");
+  const { data: workflowsData, refetch: refetchWorkflows } =
+    useFetch<WorkflowSummary[]>("/api/workflows");
   const forms = data || [];
+  const workflows = workflowsData || [];
 
   // Builder dialog. null = closed, "new" = create mode, real id = edit mode.
   const [editing, setEditing] = useState<string | null>(null);
@@ -90,16 +103,24 @@ export function FormsSection() {
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {forms.map((f) => (
-            <FormCard
-              key={f.id}
-              form={f}
-              onEdit={() => setEditing(f.id)}
-              onEmbed={() => setEmbedForId(f.id)}
-              onSubmissions={() => setSubmissionsForId(f.id)}
-              onDelete={() => setDeletingId(f.id)}
-            />
-          ))}
+          {forms.map((f) => {
+            const linkedWorkflows = workflows.filter(
+              (w) =>
+                w.trigger === "form_submit" &&
+                w.triggerConfig?.formId === f.id
+            );
+            return (
+              <FormCard
+                key={f.id}
+                form={f}
+                linkedWorkflows={linkedWorkflows}
+                onEdit={() => setEditing(f.id)}
+                onEmbed={() => setEmbedForId(f.id)}
+                onSubmissions={() => setSubmissionsForId(f.id)}
+                onDelete={() => setDeletingId(f.id)}
+              />
+            );
+          })}
         </div>
       )}
 
@@ -110,6 +131,7 @@ export function FormsSection() {
         onSaved={(savedId, openEmbed) => {
           setEditing(null);
           refetch();
+          refetchWorkflows();
           if (openEmbed) setEmbedForId(savedId);
         }}
       />
@@ -167,12 +189,14 @@ export function FormsSection() {
 
 function FormCard({
   form,
+  linkedWorkflows,
   onEdit,
   onEmbed,
   onSubmissions,
   onDelete,
 }: {
   form: FormSummary;
+  linkedWorkflows: WorkflowSummary[];
   onEdit: () => void;
   onEmbed: () => void;
   onSubmissions: () => void;
@@ -193,7 +217,7 @@ function FormCard({
           <h3 className="font-serif text-lg text-foreground leading-tight truncate">
             {form.name}
           </h3>
-          <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+          <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
             <span>{form.submissionCount} submission{form.submissionCount === 1 ? "" : "s"}</span>
             <span aria-hidden>·</span>
             <span>Created {fmtDate(form.createdAt)}</span>
@@ -221,21 +245,41 @@ function FormCard({
         />
       </div>
 
-      {/* Tags */}
-      <div className="flex flex-wrap gap-1 min-h-[20px]">
-        {tags.length > 0 ? (
-          tags.map((t) => (
-            <Badge
-              key={t}
-              variant="secondary"
-              className="font-normal text-[11px]"
-            >
-              {t}
-            </Badge>
-          ))
-        ) : (
-          <span className="text-xs text-muted-foreground">No tags</span>
-        )}
+      {/* Tags & linked automations */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex flex-wrap gap-1 min-h-[20px]">
+          {tags.length > 0 ? (
+            tags.map((t) => (
+              <Badge
+                key={t}
+                variant="secondary"
+                className="font-normal text-[11px]"
+              >
+                {t}
+              </Badge>
+            ))
+          ) : (
+            <span className="text-xs text-muted-foreground">No tags</span>
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5 truncate">
+            <Workflow className="size-3.5 shrink-0" />
+            {linkedWorkflows.length > 0
+              ? `Automation: ${linkedWorkflows.map((w) => w.name).join(", ")}`
+              : "No automation linked"}
+          </span>
+          <Link
+            href={
+              linkedWorkflows.length > 0
+                ? "/dashboard/automations"
+                : `/dashboard/automations?newFormId=${form.id}`
+            }
+            className="text-foreground hover:underline shrink-0"
+          >
+            {linkedWorkflows.length > 0 ? "View" : "+ Link"}
+          </Link>
+        </div>
       </div>
 
       {/* Actions */}

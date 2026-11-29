@@ -177,6 +177,15 @@ export async function pollTelegramUpdates(): Promise<number> {
             data: { telegramChatId: String(msg.chat.id) },
           })
           .catch(() => {});
+        try {
+          const { enrollContact, processDueEnrollments } = await import(
+            "./automation"
+          );
+          await enrollContact(c.id, "telegram_start", {});
+          await processDueEnrollments();
+        } catch {
+          /* automation trigger best-effort */
+        }
         updated++;
       }
     }

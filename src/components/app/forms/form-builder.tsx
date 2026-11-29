@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   Plus,
@@ -13,6 +14,8 @@ import {
   Eye,
   Users,
   Link as LinkIcon,
+  Workflow,
+  ExternalLink,
 } from "lucide-react";
 import { apiFetch, useFetch } from "../use-api";
 import { Button } from "@/components/ui/button";
@@ -56,6 +59,14 @@ interface GroupSummary {
   createdAt: string;
 }
 
+interface WorkflowOption {
+  id: string;
+  name: string;
+  trigger: string;
+  triggerConfig: { formId?: string };
+  enabled: boolean;
+}
+
 interface FormBuilderProps {
   /** "new" for create, a real id to edit, or null when closed. */
   formId: string | null;
@@ -92,71 +103,127 @@ export function FormBuilder({ formId, onClose, onSaved }: FormBuilderProps) {
   const { data: loaded, loading } = useFetch<FormFull>(fetchUrl);
   const { data: groupsData, refetch: refetchGroups } =
     useFetch<GroupSummary[]>("/api/groups");
+  const { data: workflowsData, refetch: refetchWorkflows } =
+    useFetch<WorkflowOption[]>("/api/workflows");
   const groups = groupsData || [];
+  const workflows = useMemo(() => workflowsData || [], [workflowsData]);
 
-  const [name, setName] = useState("");
-  const [fields, setFields] = useState<FormField[]>(NEW_FORM_DEFAULTS.fields);
-  const [buttonText, setButtonText] = useState(NEW_FORM_DEFAULTS.buttonText);
+  const ready = open && (isNew || (loaded != null && loaded.id === formId));
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-5xl max-h-[92vh] overflow-hidden flex flex-col gap-0 p-0">
+        <DialogHeader className="px-6 pt-6 pb-4 border-b">
+          <DialogTitle className="font-serif text-xl">
+            {isNew ? "New form" : "Edit form"}
+          </DialogTitle>
+          <DialogDescription>
+            Design your signup form. The preview on the right shows exactly
+            what gets embedded on your site.
+          </DialogDescription>
+        </DialogHeader>
+
+        {ready ? (
+          <FormBuilderInner
+            key={isNew ? "new" : loaded!.id}
+            formId={formId!}
+            isNew={isNew}
+            initialForm={isNew ? null : loaded!}
+            groups={groups}
+            workflows={workflows}
+            refetchGroups={refetchGroups}
+            refetchWorkflows={refetchWorkflows}
+            onClose={onClose}
+            onSaved={onSaved}
+          />
+        ) : (
+          <div className="flex-1 flex items-center justify-center py-20 text-muted-foreground">
+            {loading || (open && !isNew) ? (
+              <>
+                <Loader2 className="size-5 animate-spin" />
+                <span className="ml-2 text-sm">Loading form…</span>
+              </>
+            ) : null}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface FormBuilderInnerProps {
+  formId: string;
+  isNew: boolean;
+  initialForm: FormFull | null;
+  groups: GroupSummary[];
+  workflows: WorkflowOption[];
+  refetchGroups: () => void;
+  refetchWorkflows: () => void;
+  onClose: () => void;
+  onSaved: (savedId: string, openEmbed: boolean) => void;
+}
+
+function FormBuilderInner({
+  formId,
+  isNew,
+  initialForm,
+  groups,
+  workflows,
+  refetchGroups,
+  refetchWorkflows,
+  onClose,
+  onSaved,
+}: FormBuilderInnerProps) {
+  const router = useRouter();
+
+  const [name, setName] = useState(initialForm?.name ?? "");
+  const [fields, setFields] = useState<FormField[]>(
+    initialForm?.fields && initialForm.fields.length > 0
+      ? initialForm.fields
+      : NEW_FORM_DEFAULTS.fields
+  );
+  const [buttonText, setButtonText] = useState(
+    initialForm?.buttonText ?? NEW_FORM_DEFAULTS.buttonText
+  );
   const [successMessage, setSuccessMessage] = useState(
-    NEW_FORM_DEFAULTS.successMessage
+    initialForm?.successMessage ?? NEW_FORM_DEFAULTS.successMessage
   );
-  const [redirectUrl, setRedirectUrl] = useState("");
-  const [tagsToAdd, setTagsToAdd] = useState("");
-  const [accentColor, setAccentColor] = useState(NEW_FORM_DEFAULTS.accentColor);
+  const [redirectUrl, setRedirectUrl] = useState(
+    initialForm?.redirectUrl ?? ""
+  );
+  const [tagsToAdd, setTagsToAdd] = useState(initialForm?.tagsToAdd ?? "");
+  const [accentColor, setAccentColor] = useState(
+    initialForm?.accentColor ?? NEW_FORM_DEFAULTS.accentColor
+  );
   const [backgroundColor, setBackgroundColor] = useState(
-    NEW_FORM_DEFAULTS.backgroundColor
+    initialForm?.backgroundColor ?? NEW_FORM_DEFAULTS.backgroundColor
   );
-  const [textColor, setTextColor] = useState(NEW_FORM_DEFAULTS.textColor);
+  const [textColor, setTextColor] = useState(
+    initialForm?.textColor ?? NEW_FORM_DEFAULTS.textColor
+  );
 
   // Group-link state. `linkMode` drives the Select; `linkedGroup` is what
   // the server last told us is linked (used for the read-only display).
-  const [linkMode, setLinkMode] = useState<string>("none");
-  const [linkedGroup, setLinkedGroup] = useState<LinkedGroup | null>(null);
+  const [linkedGroup, setLinkedGroup] = useState<LinkedGroup | null>(
+    initialForm?.linkedGroup ?? null
+  );
+  const [linkMode, setLinkMode] = useState<string>(
+    initialForm?.linkedGroup ? initialForm.linkedGroup.id : "none"
+  );
+
+  const defaultWorkflowId = useMemo(() => {
+    if (!initialForm) return "__none__";
+    const matchedWf = workflows.find(
+      (w) =>
+        w.trigger === "form_submit" &&
+        w.triggerConfig?.formId === initialForm.id
+    );
+    return matchedWf ? matchedWf.id : "__none__";
+  }, [initialForm, workflows]);
+  const [workflowOverride, setWorkflowOverride] = useState<string | null>(null);
+  const linkedWorkflowId = workflowOverride ?? defaultWorkflowId;
 
   const [saving, setSaving] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
-
-  // Hydrate from loaded form when editing an existing one. For "new", we
-  // reset to defaults once on open.
-  useEffect(() => {
-    if (!open) {
-      setHydrated(false);
-      return;
-    }
-    if (isNew) {
-      setName("");
-      setFields(NEW_FORM_DEFAULTS.fields);
-      setButtonText(NEW_FORM_DEFAULTS.buttonText);
-      setSuccessMessage(NEW_FORM_DEFAULTS.successMessage);
-      setRedirectUrl("");
-      setTagsToAdd("");
-      setAccentColor(NEW_FORM_DEFAULTS.accentColor);
-      setBackgroundColor(NEW_FORM_DEFAULTS.backgroundColor);
-      setTextColor(NEW_FORM_DEFAULTS.textColor);
-      setLinkedGroup(null);
-      setLinkMode("none");
-      setHydrated(true);
-      return;
-    }
-    if (loaded) {
-      setName(loaded.name);
-      setFields(
-        loaded.fields && loaded.fields.length > 0
-          ? loaded.fields
-          : NEW_FORM_DEFAULTS.fields
-      );
-      setButtonText(loaded.buttonText);
-      setSuccessMessage(loaded.successMessage);
-      setRedirectUrl(loaded.redirectUrl || "");
-      setTagsToAdd(loaded.tagsToAdd);
-      setAccentColor(loaded.accentColor);
-      setBackgroundColor(loaded.backgroundColor);
-      setTextColor(loaded.textColor);
-      setLinkedGroup(loaded.linkedGroup ?? null);
-      setLinkMode(loaded.linkedGroup ? loaded.linkedGroup.id : "none");
-      setHydrated(true);
-    }
-  }, [open, isNew, loaded]);
 
   const hasEmailField = useMemo(
     () => fields.some((f) => f.name.toLowerCase() === "email"),
@@ -272,6 +339,41 @@ export function FormBuilder({ formId, onClose, onSaved }: FormBuilderProps) {
       } else {
         throw new Error("No form to save");
       }
+      // If user selected a workflow to link to this form, update its trigger & trigger node
+      if (linkedWorkflowId && linkedWorkflowId !== "__none__") {
+        try {
+          const wfDetail = await apiFetch<{
+            steps?: { nodes?: Array<{ id: string; type: string; data: Record<string, unknown> }>; edges?: unknown[] };
+          }>(`/api/workflows/${linkedWorkflowId}`);
+          const nextSteps = wfDetail.steps
+            ? {
+                ...wfDetail.steps,
+                nodes: (wfDetail.steps.nodes || []).map((n) =>
+                  n.type === "trigger"
+                    ? {
+                        ...n,
+                        data: {
+                          triggerType: "form_submit",
+                          config: { formId: saved.id },
+                        },
+                      }
+                    : n
+                ),
+              }
+            : undefined;
+          await apiFetch(`/api/workflows/${linkedWorkflowId}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              trigger: "form_submit",
+              triggerConfig: { formId: saved.id },
+              ...(nextSteps ? { steps: nextSteps } : {}),
+            }),
+          });
+          refetchWorkflows();
+        } catch {
+          toast.error("Form saved, but could not link automation");
+        }
+      }
       // Reflect the freshly-resolved link locally.
       setLinkedGroup(saved.linkedGroup ?? null);
       setLinkMode(saved.linkedGroup ? saved.linkedGroup.id : "none");
@@ -285,26 +387,9 @@ export function FormBuilder({ formId, onClose, onSaved }: FormBuilderProps) {
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-5xl max-h-[92vh] overflow-hidden flex flex-col gap-0 p-0">
-        <DialogHeader className="px-6 pt-6 pb-4 border-b">
-          <DialogTitle className="font-serif text-xl">
-            {isNew ? "New form" : "Edit form"}
-          </DialogTitle>
-          <DialogDescription>
-            Design your signup form. The preview on the right shows exactly
-            what gets embedded on your site.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex-1 overflow-y-auto scroll-thin">
-          {open && !isNew && loading && !hydrated ? (
-            <div className="flex items-center justify-center py-20 text-muted-foreground">
-              <Loader2 className="size-5 animate-spin" />
-              <span className="ml-2 text-sm">Loading form…</span>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-0">
+    <>
+      <div className="flex-1 overflow-y-auto scroll-thin">
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-0">
               {/* Editor column */}
               <div className="p-6 flex flex-col gap-6 border-b lg:border-b-0 lg:border-r">
                 {/* Form identity */}
@@ -496,6 +581,59 @@ export function FormBuilder({ formId, onClose, onSaved }: FormBuilderProps) {
 
                 <Separator />
 
+                {/* Linked automation */}
+                <section className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Workflow className="size-3.5 text-muted-foreground" />
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        Linked Automation
+                      </h3>
+                    </div>
+                    {!isNew && formId && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => {
+                          onClose();
+                          router.push(`/dashboard/automations?newFormId=${formId}`);
+                        }}
+                      >
+                        New automation <ExternalLink className="size-3" />
+                      </Button>
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="fb-workflow">Trigger an automation on submit</Label>
+                    <Select
+                      value={linkedWorkflowId}
+                      onValueChange={setWorkflowOverride}
+                    >
+                      <SelectTrigger id="fb-workflow" className="w-full">
+                        <SelectValue placeholder="No automation linked" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">
+                          No automation linked
+                        </SelectItem>
+                        {workflows.map((w) => (
+                          <SelectItem key={w.id} value={w.id}>
+                            {w.name} ({w.enabled ? "Enabled" : "Paused"})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      Every submission to this form will immediately enroll
+                      subscribers into the linked automation workflow.
+                    </p>
+                  </div>
+                </section>
+
+                <Separator />
+
                 {/* Colors */}
                 <section className="flex flex-col gap-3">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -540,7 +678,6 @@ export function FormBuilder({ formId, onClose, onSaved }: FormBuilderProps) {
                 </p>
               </div>
             </div>
-          )}
         </div>
 
         {/* Footer actions */}
@@ -579,8 +716,7 @@ export function FormBuilder({ formId, onClose, onSaved }: FormBuilderProps) {
             Save &amp; get embed code
           </Button>
         </div>
-      </DialogContent>
-    </Dialog>
+    </>
   );
 }
 

@@ -16,12 +16,14 @@ import {
   UserPlus,
   Tag,
   FolderInput,
+  Send,
+  CalendarClock,
+  Play,
 } from "lucide-react";
 import { useFetch, apiFetch, fmtDate } from "../use-api";
 import { SectionHeading } from "../section-heading";
 import { EmptyState } from "../empty-state";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -36,13 +38,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { WorkflowBuilder } from "./workflow-builder";
 import { EnrollDialog } from "./enroll-dialog";
-
-type WorkflowTrigger =
-  | "form_submit"
-  | "contact_added"
-  | "contact_tagged"
-  | "contact_added_to_group"
-  | "manual";
+import type { WorkflowTrigger } from "./node-types";
 
 interface WorkflowListItem {
   id: string;
@@ -65,14 +61,27 @@ const TRIGGER_META: Record<
   contact_added: { label: "New contact", icon: UserPlus },
   contact_tagged: { label: "Contact tagged", icon: Tag },
   contact_added_to_group: { label: "Added to group", icon: FolderInput },
+  telegram_start: { label: "Telegram /start", icon: Send },
+  cron: { label: "Cron schedule", icon: CalendarClock },
   manual: { label: "Manual", icon: Users },
 };
 
-export function AutomationsSection() {
-  const { data, loading, refetch } = useFetch<WorkflowListItem[]>("/api/workflows");
-  const [editingId, setEditingId] = useState<string | null>(null);
+export function AutomationsSection({
+  initialFormId,
+}: {
+  initialFormId?: string | null;
+}) {
+  const { data, loading, refetch } =
+    useFetch<WorkflowListItem[]>("/api/workflows");
+  const [editingId, setEditingId] = useState<string | null>(() =>
+    initialFormId ? "new" : null
+  );
+  const [pendingFormId, setPendingFormId] = useState<string | null>(
+    initialFormId ?? null
+  );
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [runningId, setRunningId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const workflows = data || [];
@@ -81,11 +90,36 @@ export function AutomationsSection() {
     return (
       <WorkflowBuilder
         workflowId={editingId}
-        onSaved={() => refetch()}
-        onClose={() => setEditingId(null)}
+        initialFormId={editingId === "new" ? pendingFormId : null}
+        onSaved={() => {
+          setPendingFormId(null);
+          refetch();
+        }}
+        onClose={() => {
+          setPendingFormId(null);
+          setEditingId(null);
+        }}
       />
     );
   }
+
+  const runNow = async (wf: WorkflowListItem) => {
+    setRunningId(wf.id);
+    try {
+      const res = await apiFetch<{ enrolled: number; processed: number }>(
+        `/api/workflows/${wf.id}/run`,
+        { method: "POST" }
+      );
+      toast.success(
+        `Triggered "${wf.name}" · ${res.enrolled} enrolled, ${res.processed} processed`
+      );
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Run failed");
+    } finally {
+      setRunningId(null);
+    }
+  };
 
   const confirmDelete = async () => {
     if (!deletingId) return;
@@ -96,7 +130,9 @@ export function AutomationsSection() {
       setDeletingId(null);
       refetch();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to delete workflow");
+      toast.error(
+        err instanceof Error ? err.message : "Failed to delete workflow"
+      );
     } finally {
       setBusy(false);
     }
@@ -106,9 +142,15 @@ export function AutomationsSection() {
     <div className="flex flex-col gap-6 max-w-5xl mx-auto w-full">
       <SectionHeading
         title="Automations"
-        description="Welcome emails, drip sequences, and triggered workflows — sent from your Gmail."
+        description="Visual flows across Gmail campaigns, Telegram bot messages, cron schedules, forms, and webhooks."
         action={
-          <Button className="rounded-full" onClick={() => setEditingId("new")}>
+          <Button
+            className="rounded-lg whitespace-nowrap"
+            onClick={() => {
+              setPendingFormId(null);
+              setEditingId("new");
+            }}
+          >
             <Plus className="size-4" /> New workflow
           </Button>
         }
@@ -123,7 +165,7 @@ export function AutomationsSection() {
         <EmptyState
           icon={Workflow}
           title="No automations yet"
-          description="Build a welcome email, a drip sequence, or a tag-based flow. Triggered when contacts join or submit a form."
+          description="Connect signup forms, cron schedules, campaigns, and Telegram bots on a visual node canvas."
           actionLabel="Create your first workflow"
           onAction={() => setEditingId("new")}
         />
@@ -133,9 +175,11 @@ export function AutomationsSection() {
             <WorkflowCard
               key={wf.id}
               workflow={wf}
+              running={runningId === wf.id}
               onToggle={(enabled) => toggleEnabled(wf, enabled, refetch)}
               onEdit={() => setEditingId(wf.id)}
               onEnroll={() => setEnrollingId(wf.id)}
+              onRun={() => void runNow(wf)}
               onDelete={() => setDeletingId(wf.id)}
             />
           ))}
@@ -192,21 +236,27 @@ async function toggleEnabled(
     toast.success(enabled ? "Workflow enabled" : "Workflow paused");
     refetch();
   } catch (err) {
-    toast.error(err instanceof Error ? err.message : "Failed to toggle workflow");
+    toast.error(
+      err instanceof Error ? err.message : "Failed to toggle workflow"
+    );
   }
 }
 
 function WorkflowCard({
   workflow,
+  running,
   onToggle,
   onEdit,
   onEnroll,
+  onRun,
   onDelete,
 }: {
   workflow: WorkflowListItem;
+  running: boolean;
   onToggle: (enabled: boolean) => void;
   onEdit: () => void;
   onEnroll: () => void;
+  onRun: () => void;
   onDelete: () => void;
 }) {
   const meta = TRIGGER_META[workflow.trigger] ?? TRIGGER_META.manual;
@@ -240,21 +290,16 @@ function WorkflowCard({
                 {workflow.name}
               </span>
               {!workflow.enabled && (
-                <Badge
-                  variant="outline"
-                  className="border-transparent bg-muted text-muted-foreground"
-                >
-                  Paused
-                </Badge>
+                <span className="text-xs text-muted-foreground">· Paused</span>
               )}
             </div>
-            <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground">
-              <TriggerIcon className="size-3.5" />
+            <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground flex-wrap">
+              <TriggerIcon className="size-3.5 shrink-0" />
               <span>{meta.label}</span>
               {workflow.sender && (
                 <>
                   <span aria-hidden>·</span>
-                  <Mail className="size-3.5" />
+                  <Mail className="size-3.5 shrink-0" />
                   <span className="truncate">{workflow.sender.email}</span>
                 </>
               )}
@@ -294,11 +339,14 @@ function WorkflowCard({
         <div className="text-xs text-muted-foreground">
           Created {fmtDate(workflow.createdAt)}
         </div>
-        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="flex items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
           <Button
             variant="ghost"
             size="sm"
-            className="rounded-full h-8"
+            className="rounded-lg h-8"
             onClick={onEdit}
           >
             <Pencil className="size-3.5" /> Edit
@@ -307,11 +355,27 @@ function WorkflowCard({
             <Button
               variant="outline"
               size="sm"
-              className="rounded-full h-8"
+              className="rounded-lg h-8"
               onClick={onEnroll}
               disabled={!workflow.enabled}
             >
               <Users className="size-3.5" /> Enroll
+            </Button>
+          )}
+          {workflow.trigger === "cron" && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-lg h-8"
+              onClick={onRun}
+              disabled={!workflow.enabled || running}
+            >
+              {running ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Play className="size-3.5" />
+              )}
+              Run now
             </Button>
           )}
           <Button
@@ -354,7 +418,7 @@ function Stat({
         {icon}
         {label}
       </div>
-      <span className="font-serif text-lg text-foreground leading-none">
+      <span className="font-serif text-lg text-foreground leading-none tabular-nums">
         {value}
       </span>
     </div>
