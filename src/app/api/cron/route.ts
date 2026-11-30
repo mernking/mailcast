@@ -1,0 +1,36 @@
+import { NextRequest, NextResponse } from "next/server";
+import { tickAutomations } from "@/lib/automation";
+import { pollTelegramUpdates } from "@/lib/telegram";
+
+export const dynamic = "force-dynamic";
+
+async function handleCron(req: NextRequest) {
+  try {
+    const result = await tickAutomations(new Date());
+
+    let telegramUpdated = 0;
+    const includeTelegram =
+      req.nextUrl.searchParams.get("telegram") === "1" ||
+      req.nextUrl.searchParams.get("telegram") === "true";
+    if (includeTelegram) {
+      telegramUpdated = await pollTelegramUpdates();
+    }
+
+    return NextResponse.json({
+      ...result,
+      telegramUpdated,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to run cron tick";
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}
+
+export async function GET(req: NextRequest) {
+  return handleCron(req);
+}
+
+export async function POST(req: NextRequest) {
+  return handleCron(req);
+}

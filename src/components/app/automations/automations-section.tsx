@@ -19,6 +19,7 @@ import {
   Send,
   CalendarClock,
   Play,
+  RefreshCw,
 } from "lucide-react";
 import { useFetch, apiFetch, fmtDate } from "../use-api";
 import { SectionHeading } from "../section-heading";
@@ -82,6 +83,7 @@ export function AutomationsSection({
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [runningCron, setRunningCron] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const workflows = data || [];
@@ -138,21 +140,55 @@ export function AutomationsSection({
     }
   };
 
+  const runDueSteps = async () => {
+    setRunningCron(true);
+    try {
+      const res = await apiFetch<{
+        cronWorkflowsTriggered: number;
+        enrollmentsProcessed: number;
+      }>("/api/cron", { method: "POST" });
+      toast.success(
+        `Scheduler tick complete · ${res.cronWorkflowsTriggered} cron triggered, ${res.enrollmentsProcessed} due steps processed`
+      );
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Scheduler run failed");
+    } finally {
+      setRunningCron(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6 max-w-5xl mx-auto w-full">
       <SectionHeading
         title="Automations"
         description="Visual flows across Gmail campaigns, Telegram bot messages, cron schedules, forms, and webhooks."
         action={
-          <Button
-            className="rounded-lg whitespace-nowrap"
-            onClick={() => {
-              setPendingFormId(null);
-              setEditingId("new");
-            }}
-          >
-            <Plus className="size-4" /> New workflow
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              className="rounded-lg whitespace-nowrap"
+              onClick={() => void runDueSteps()}
+              disabled={runningCron}
+              title="Run due cron triggers and waiting enrollments now"
+            >
+              {runningCron ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <RefreshCw className="size-4" />
+              )}
+              Run due steps
+            </Button>
+            <Button
+              className="rounded-lg whitespace-nowrap"
+              onClick={() => {
+                setPendingFormId(null);
+                setEditingId("new");
+              }}
+            >
+              <Plus className="size-4" /> New workflow
+            </Button>
+          </div>
         }
       />
 

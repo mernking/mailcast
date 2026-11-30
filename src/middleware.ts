@@ -8,6 +8,7 @@ const PUBLIC_API = [
   /^\/api\/public\//,
   /^\/api\/t\//,
   /^\/api\/forms\/[^/]+\/submit$/,
+  /^\/api\/cron$/,
 ];
 
 function extractBearerToken(req: NextRequest): string | undefined {

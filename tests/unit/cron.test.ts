@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CRON_PRESETS,
+  cronMatchesDate,
   describeCron,
   isValidCron,
   nextCronRun,
@@ -33,6 +34,34 @@ test("nextCronRun computes next matching UTC date strictly after from", () => {
   assert.equal(nextWeekly.toISOString(), "2026-12-07T09:00:00.000Z");
 
   assert.equal(nextCronRun("invalid", from), null);
+});
+
+test("cronMatchesDate checks minute, hour, month, and dom/dow OR semantics", () => {
+  // 2026-11-30 is Monday (dow 1), dom 30
+  assert.equal(
+    cronMatchesDate("30 14 * * 1-5", new Date("2026-11-30T14:30:45Z")),
+    true
+  );
+  assert.equal(
+    cronMatchesDate("30 14 * * 0", new Date("2026-11-30T14:30:00Z")),
+    false
+  );
+  // Both dom=1 and dow=1 specified => matches when EITHER matches (standard cron OR)
+  assert.equal(
+    cronMatchesDate("0 9 1 * 1", new Date("2026-11-30T09:00:00Z")),
+    true
+  );
+  // Sunday alias 7 matches Sunday (2026-11-29)
+  assert.equal(
+    cronMatchesDate("0 9 * * 7", new Date("2026-11-29T09:00:00Z")),
+    true
+  );
+  // Leap day expression
+  assert.equal(
+    cronMatchesDate("0 0 29 2 *", new Date("2028-02-29T00:00:00Z")),
+    true
+  );
+  assert.equal(cronMatchesDate("bad", new Date()), false);
 });
 
 test("CRON_PRESETS are valid and describeCron returns human labels", () => {

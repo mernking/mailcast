@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { enrollContact, processDueEnrollments } from "@/lib/automation";
-import { validateSubmission } from "@/lib/form-submission";
+import { normalizeFormDesign, type FormDesign, type FormField } from "@/lib/form-builder";
+import {
+  extractSubmissionValues,
+  sanitizeRedirectUrl,
+  validateSubmission,
+  wantsJsonResponse,
+} from "@/lib/form-submission";
+import { renderFormResultHtml } from "@/lib/form-response";
 
 export const dynamic = "force-dynamic";
 
@@ -9,8 +16,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Accept",
 };
 
 export async function OPTIONS() {
@@ -20,9 +27,7 @@ export async function OPTIONS() {
 function normalizeTags(tags?: string | string[]): string[] {
   if (!tags) return [];
   const arr = Array.isArray(tags) ? tags : String(tags).split(/[,;]/);
-  return arr
-    .map((t) => t.trim())
-    .filter(Boolean);
+  return arr.map((t) => t.trim()).filter(Boolean);
 }
 
 function mergeTags(existing: string, add: string[]): string {
@@ -32,30 +37,58 @@ function mergeTags(existing: string, add: string[]): string {
   return Array.from(set).join(",");
 }
 
+function parseDesignJson(raw?: string | null): Partial<FormDesign> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Partial<FormDesign>;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function parseFieldsJson(raw: string): FormField[] {
+  try {
+    const parsed = JSON.parse(raw || "[]");
+    if (Array.isArray(parsed)) {
+      return (parsed as FormField[]).map((f) => ({
+        id: f.id,
+        name: String(f.name || ""),
+        label: String(f.label || ""),
+        type: f.type,
+        required: !!f.required,
+        placeholder: f.placeholder,
+        helpText: f.helpText,
+        options: Array.isArray(f.options) ? f.options : undefined,
+        width: f.width || "full",
+      }));
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
 /**
- * Parse the incoming request body. Embedded forms may post JSON or
- * URL-encoded form data. We accept both. For multipart, we also try
- * formData().
+ * Parse incoming request body for form submission.
+ * Supports flat JSON, wrapped JSON (`{ fields | values | data }`),
+ * URL-encoded forms, and multipart form data.
  */
 async function parseBody(req: NextRequest): Promise<Record<string, string>> {
   const ct = (req.headers.get("content-type") || "").toLowerCase();
 
   if (ct.includes("application/json")) {
     try {
-      const json = (await req.json()) as Record<string, unknown>;
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(json || {})) {
-        if (v === null || v === undefined) continue;
-        if (typeof v === "object") continue;
-        out[k] = String(v);
-      }
-      return out;
+      const json = (await req.json()) as unknown;
+      return extractSubmissionValues(json);
     } catch {
       return {};
     }
   }
 
-  // url-encoded or multipart → use formData()
   try {
     const fd = await req.formData();
     const out: Record<string, string> = {};
@@ -70,23 +103,149 @@ async function parseBody(req: NextRequest): Promise<Record<string, string>> {
   }
 }
 
-export async function POST(
+function htmlErrorResponse(
+  status: number,
+  title: string,
+  message: string,
+  options?: {
+    formName?: string;
+    design?: FormDesign | null;
+    backUrl?: string | null;
+  }
+) {
+  const html = renderFormResultHtml({
+    ok: false,
+    title,
+    message,
+    formName: options?.formName,
+    design: options?.design,
+    backUrl: options?.backUrl,
+  });
+  return new NextResponse(html, {
+    status,
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": "text/html; charset=utf-8",
+    },
+  });
+}
+
+/**
+ * Public dynamic form schema endpoint.
+ * Lets external websites & platforms fetch form fields and metadata by formId
+ * so they can render their own custom UI while submitting dynamically.
+ */
+export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
+    const [form, designRow] = await Promise.all([
+      db.form.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          name: true,
+          fields: true,
+          buttonText: true,
+          successMessage: true,
+          redirectUrl: true,
+          accentColor: true,
+          backgroundColor: true,
+          textColor: true,
+        },
+      }),
+      db.setting.findUnique({ where: { key: `form_design:${id}` } }),
+    ]);
 
-    const form = await db.form.findUnique({
-      where: { id },
-      include: { group: { select: { id: true } } },
-    });
     if (!form) {
       return NextResponse.json(
         { ok: false, error: "Form not found" },
         { status: 404, headers: CORS_HEADERS }
       );
     }
+
+    const fields = parseFieldsJson(form.fields);
+    const design = normalizeFormDesign(parseDesignJson(designRow?.value), {
+      accentColor: form.accentColor,
+      backgroundColor: form.backgroundColor,
+      textColor: form.textColor,
+      name: form.name,
+    });
+    const submitUrl = `${req.nextUrl.origin}/api/forms/${form.id}/submit`;
+
+    return NextResponse.json(
+      {
+        ok: true,
+        submitUrl,
+        form: {
+          id: form.id,
+          name: form.name,
+          fields,
+          buttonText: form.buttonText,
+          successMessage: form.successMessage,
+          redirectUrl: sanitizeRedirectUrl(form.redirectUrl),
+          accentColor: form.accentColor,
+          backgroundColor: form.backgroundColor,
+          textColor: form.textColor,
+          design,
+        },
+      },
+      { status: 200, headers: CORS_HEADERS }
+    );
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Failed to load form schema";
+    return NextResponse.json(
+      { ok: false, error: message },
+      { status: 500, headers: CORS_HEADERS }
+    );
+  }
+}
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const isJson = wantsJsonResponse(
+    req.headers.get("content-type") || "",
+    req.headers.get("accept") || ""
+  );
+  const backUrl = req.headers.get("referer");
+
+  try {
+    const { id } = await params;
+
+    const [form, designRow] = await Promise.all([
+      db.form.findUnique({
+        where: { id },
+        include: { group: { select: { id: true } } },
+      }),
+      db.setting.findUnique({ where: { key: `form_design:${id}` } }),
+    ]);
+
+    if (!form) {
+      if (isJson) {
+        return NextResponse.json(
+          { ok: false, error: "Form not found" },
+          { status: 404, headers: CORS_HEADERS }
+        );
+      }
+      return htmlErrorResponse(
+        404,
+        "Form not found",
+        "This form could not be found or is no longer accepting responses.",
+        { backUrl }
+      );
+    }
+
+    const design = normalizeFormDesign(parseDesignJson(designRow?.value), {
+      accentColor: form.accentColor,
+      backgroundColor: form.backgroundColor,
+      textColor: form.textColor,
+      name: form.name,
+    });
 
     const values = await parseBody(req);
 
@@ -95,34 +254,42 @@ export async function POST(
       .trim()
       .toLowerCase();
     if (!email || !EMAIL_RE.test(email)) {
-      return NextResponse.json(
-        { ok: false, error: "A valid email is required" },
-        { status: 400, headers: CORS_HEADERS }
-      );
+      const errMsg = "A valid email address is required.";
+      if (isJson) {
+        return NextResponse.json(
+          { ok: false, error: errMsg },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+      return htmlErrorResponse(400, "Check your details", errMsg, {
+        formName: form.name,
+        design,
+        backUrl,
+      });
     }
 
-    let requiredFields: string[] = [];
-    try {
-      const fields = JSON.parse(form.fields || "[]") as Array<{
-        name?: string;
-        required?: boolean;
-      }>;
-      requiredFields = fields
-        .filter((field) => field.required && typeof field.name === "string")
-        .map((field) => field.name as string);
-    } catch {
-      requiredFields = [];
-    }
+    const parsedFields = parseFieldsJson(form.fields);
+    const requiredFields = parsedFields
+      .filter((field) => field.required && typeof field.name === "string")
+      .map((field) => field.name);
+
     const validation = validateSubmission(values, requiredFields);
     if (!validation.ok) {
-      return NextResponse.json(
-        { ok: false, error: `Missing required fields: ${validation.missing.join(", ")}` },
-        { status: 400, headers: CORS_HEADERS }
-      );
+      const errMsg = `Missing required fields: ${validation.missing.join(", ")}`;
+      if (isJson) {
+        return NextResponse.json(
+          { ok: false, error: errMsg },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+      return htmlErrorResponse(400, "Missing required fields", errMsg, {
+        formName: form.name,
+        design,
+        backUrl,
+      });
     }
 
-    // Pull `name` from a few common keys, then collect everything else
-    // (other than the email we already used) into a `data` object.
+    // Pull `name` from common keys, then collect all remaining dynamic fields.
     const nameRaw =
       values.name || values.NAME || values.Name || values.full_name || "";
     const name = nameRaw.toString().trim() || null;
@@ -144,18 +311,22 @@ export async function POST(
       if (lower === "email") continue;
       if (lower === "name" || k === "NAME" || k === "Name") continue;
       if (lower === "full_name") continue;
-      if (lower === "telegram" || lower === "telegram_username" || lower === "handle") continue;
+      if (
+        lower === "telegram" ||
+        lower === "telegram_username" ||
+        lower === "handle"
+      )
+        continue;
       data[k] = v;
     }
     if (name && !("name" in data)) {
-      // keep the name in data too so it shows up in submission exports
       data.name = name;
     }
     if (telegram) data.telegram = telegram;
 
     const tagsToAdd = normalizeTags(form.tagsToAdd);
 
-    // Upsert contact (email is not @unique, so use findFirst like contacts API).
+    // Upsert contact
     const existing = await db.contact.findFirst({ where: { email } });
     let contactId: string;
     let isNewContact = false;
@@ -187,7 +358,7 @@ export async function POST(
       isNewContact = true;
     }
 
-    await db.formSubmission.create({
+    const submission = await db.formSubmission.create({
       data: {
         formId: form.id,
         email,
@@ -195,6 +366,7 @@ export async function POST(
         data: JSON.stringify(data),
         contactId,
       },
+      select: { id: true },
     });
 
     // Add the contact to the form's linked group (if any).
@@ -212,31 +384,65 @@ export async function POST(
       }
     }
 
-    // Trigger automations, then immediately process due steps so a no-delay
-    // welcome email sends right away. Failures here never break the submit.
+    // Trigger automations, then immediately process due steps.
     try {
       if (isNewContact) {
         await enrollContact(contactId, "contact_added", {});
       }
       await enrollContact(contactId, "form_submit", { formId: form.id });
       if (addedToGroup && form.group?.id) {
-        await enrollContact(contactId, "contact_added_to_group", { groupId: form.group.id });
+        await enrollContact(contactId, "contact_added_to_group", {
+          groupId: form.group.id,
+        });
       }
       await processDueEnrollments();
     } catch {
       // Automations failing should never break the submit response.
     }
 
-    return NextResponse.json(
-      { ok: true, message: form.successMessage },
-      { status: 200, headers: CORS_HEADERS }
-    );
+    const safeRedirectUrl = sanitizeRedirectUrl(form.redirectUrl);
+
+    if (isJson) {
+      return NextResponse.json(
+        {
+          ok: true,
+          id: submission.id,
+          contactId,
+          message: form.successMessage,
+          redirectUrl: safeRedirectUrl,
+        },
+        { status: 200, headers: CORS_HEADERS }
+      );
+    }
+
+    if (safeRedirectUrl) {
+      return NextResponse.redirect(safeRedirectUrl, 303);
+    }
+
+    const html = renderFormResultHtml({
+      ok: true,
+      title: "You're all set!",
+      message: form.successMessage,
+      formName: form.name,
+      design,
+      backUrl,
+    });
+    return new NextResponse(html, {
+      status: 200,
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Type": "text/html; charset=utf-8",
+      },
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to submit form";
-    return NextResponse.json(
-      { ok: false, error: message },
-      { status: 500, headers: CORS_HEADERS }
-    );
+    if (isJson) {
+      return NextResponse.json(
+        { ok: false, error: message },
+        { status: 500, headers: CORS_HEADERS }
+      );
+    }
+    return htmlErrorResponse(500, "Something went wrong", message, { backUrl });
   }
 }

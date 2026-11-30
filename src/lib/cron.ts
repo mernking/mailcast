@@ -85,7 +85,7 @@ function parseField(field: string, min: number, max: number): Set<number> | null
   return out.size > 0 ? out : null;
 }
 
-interface ParsedCron {
+export interface ParsedCron {
   minutes: Set<number>;
   hours: Set<number>;
   daysOfMonth: Set<number>;
@@ -126,6 +126,27 @@ export function isValidCron(expr: string): boolean {
   return parseCron(expr) !== null;
 }
 
+function matchesDay(parsed: ParsedCron, dom: number, dow: number): boolean {
+  if (parsed.domWildcard && parsed.dowWildcard) return true;
+  if (parsed.domWildcard) return parsed.daysOfWeek.has(dow);
+  if (parsed.dowWildcard) return parsed.daysOfMonth.has(dom);
+  return parsed.daysOfMonth.has(dom) || parsed.daysOfWeek.has(dow);
+}
+
+/**
+ * Returns true if the given UTC Date (at minute resolution) matches `expr`.
+ */
+export function cronMatchesDate(expr: string, date: Date): boolean {
+  const parsed = parseCron(expr);
+  if (!parsed) return false;
+  return (
+    parsed.months.has(date.getUTCMonth() + 1) &&
+    matchesDay(parsed, date.getUTCDate(), date.getUTCDay()) &&
+    parsed.hours.has(date.getUTCHours()) &&
+    parsed.minutes.has(date.getUTCMinutes())
+  );
+}
+
 /**
  * Compute the next UTC Date strictly after `from` matching `expr`.
  * Searches up to 366 days ahead; returns null if invalid or unmatchable (e.g. Feb 31).
@@ -149,16 +170,7 @@ export function nextCronRun(expr: string, from: Date = new Date()): Date | null 
 
     const dom = candidate.getUTCDate();
     const dow = candidate.getUTCDay();
-    const dayMatches =
-      parsed.domWildcard && parsed.dowWildcard
-        ? true
-        : parsed.domWildcard
-          ? parsed.daysOfWeek.has(dow)
-          : parsed.dowWildcard
-            ? parsed.daysOfMonth.has(dom)
-            : parsed.daysOfMonth.has(dom) || parsed.daysOfWeek.has(dow);
-
-    if (!dayMatches) {
+    if (!matchesDay(parsed, dom, dow)) {
       candidate.setUTCDate(candidate.getUTCDate() + 1);
       candidate.setUTCHours(0, 0, 0, 0);
       continue;

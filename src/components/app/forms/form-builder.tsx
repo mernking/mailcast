@@ -734,7 +734,7 @@ function FormStudioInner({
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-7rem)] gap-3">
+    <div className="flex flex-col min-h-[680px] lg:h-[calc(100vh-7rem)] gap-3">
       {/* Studio Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3.5 py-2.5 shadow-sm">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -1194,9 +1194,9 @@ function FormStudioInner({
         <div
           onClick={() => handleCanvasSelect({ kind: "theme" })}
           style={{ backgroundColor: design.canvasBg }}
-          className="flex-1 min-h-[420px] rounded-xl border overflow-y-auto scroll-thin p-6 sm:p-10 flex flex-col items-center justify-center transition-colors"
+          className="flex-1 min-h-0 rounded-xl border overflow-y-auto scroll-thin p-6 sm:p-8 flex flex-col items-center justify-start transition-colors"
         >
-          <div className="w-full max-w-3xl my-auto">
+          <div className="w-full max-w-3xl my-auto pt-2 pb-4 flex flex-col items-center">
             <FormPreview
               fields={fields}
               buttonText={buttonText}

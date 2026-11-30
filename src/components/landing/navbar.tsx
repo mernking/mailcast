@@ -13,10 +13,10 @@ import {
 import { Logo } from "./logo";
 
 const LINKS = [
-  { label: "Features", href: "#features" },
-  { label: "How it works", href: "#how" },
-  { label: "Self-Hosted", href: "#self-hosted" },
-  { label: "FAQ", href: "#faq" },
+  { label: "Features", href: "/#features" },
+  { label: "How it works", href: "/#how" },
+  { label: "Docs", href: "/docs" },
+  { label: "FAQ", href: "/#faq" },
   { label: "Blog", href: "/blog" },
 ] as const;
 
@@ -26,9 +26,9 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4">
-        <a href="#top" className="shrink-0" aria-label="MailCast home">
+        <Link href="/" className="shrink-0" aria-label="MailCast home">
           <Logo />
-        </a>
+        </Link>
 
         <nav className="hidden items-center gap-1 md:flex">
           {LINKS.map((link) => (

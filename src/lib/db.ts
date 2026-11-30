@@ -8,7 +8,7 @@ import { resolveDatabaseUrl } from './database-url.ts'
 // instance can reject them at runtime; tagging the cache with a schema
 // version lets us invalidate it on the next module eval without restarting
 // the dev server.
-const PRISMA_CACHE_VERSION = 'auth-blog-2'
+const PRISMA_CACHE_VERSION = 'auth-blog-3'
 
 // Rewrite Supabase direct URLs to the pooler, which works from hosting platforms.
 const databaseUrl = resolveDatabaseUrl(process.env.DATABASE_URL)
@@ -407,7 +407,7 @@ function createDbClient(): PrismaClient {
   }
   try {
     return new PrismaClient({
-      log: ['query'],
+      log: ['error'],
       datasources: { db: { url: databaseUrl } },
     })
   } catch (err) {

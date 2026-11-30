@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Copy, Check, Code2, FileCode2, Loader2 } from "lucide-react";
+import { Copy, Check, Code2, FileCode2, Braces, Loader2 } from "lucide-react";
 import { useFetch } from "../use-api";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -32,6 +32,8 @@ export function EmbedDialog({ formId, open, onOpenChange }: EmbedDialogProps) {
     typeof window !== "undefined" ? window.location.origin : "";
   const submitUrl =
     form && origin ? `${origin}/api/forms/${form.id}/submit` : "";
+  const schemaUrl =
+    form && origin ? `${origin}/api/public/forms/${form.id}` : "";
 
   const htmlSnippet = useMemo(() => {
     if (!form || !submitUrl) return "";
@@ -42,6 +44,44 @@ export function EmbedDialog({ formId, open, onOpenChange }: EmbedDialogProps) {
     if (!form || !submitUrl) return "";
     return buildFormJsSnippet(form, submitUrl);
   }, [form, submitUrl]);
+
+  const headlessSnippet = useMemo(() => {
+    if (!form || !submitUrl || !schemaUrl) return "";
+    const samplePayload: Record<string, unknown> = {};
+    for (const field of form.fields) {
+      if (field.type === "email") {
+        samplePayload[field.name] = "alex@example.com";
+      } else if (field.type === "name") {
+        samplePayload[field.name] = "Alex Rivera";
+      } else if (field.type === "telegram") {
+        samplePayload[field.name] = "alexrivera";
+      } else if (field.type === "checkbox") {
+        samplePayload[field.name] = true;
+      } else if (field.type === "select" && field.options?.length) {
+        samplePayload[field.name] = field.options[0];
+      } else {
+        samplePayload[field.name] = field.placeholder || "Sample value";
+      }
+    }
+
+    return `// 1. Optional: fetch dynamic field schema by Form ID
+const schemaRes = await fetch("${schemaUrl}");
+const { form, submitUrl } = await schemaRes.json();
+// form.fields contains [{ name, label, type, required, options }]
+
+// 2. Submit field values using your own UI / platform styling
+const res = await fetch("${submitUrl}", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "Accept": "application/json",
+  },
+  body: JSON.stringify(${JSON.stringify(samplePayload, null, 2)}),
+});
+
+const result = await res.json();
+// { ok: true, id: "...", contactId: "...", message: "${form.successMessage}" }`;
+  }, [form, submitUrl, schemaUrl]);
 
   const copy = async (which: string, text: string) => {
     if (!text) return;
@@ -60,11 +100,11 @@ export function EmbedDialog({ formId, open, onOpenChange }: EmbedDialogProps) {
       <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-hidden flex flex-col gap-0 p-0">
         <DialogHeader className="px-6 pt-6 pb-4 border-b">
           <DialogTitle className="font-serif text-xl flex items-center gap-2">
-            <Code2 className="size-5" /> Embed this form
+            <Code2 className="size-5" /> Embed &amp; Headless API
           </DialogTitle>
           <DialogDescription>
-            Paste the snippet into your website&apos;s HTML where you want the
-            form to appear. All custom styling, fields, and images are included.
+            Paste an embed snippet onto any page, or use the Headless API to
+            fetch dynamic fields and submit with your own platform styling.
           </DialogDescription>
         </DialogHeader>
 
@@ -100,9 +140,10 @@ export function EmbedDialog({ formId, open, onOpenChange }: EmbedDialogProps) {
                 </div>
               </div>
 
-              {/* Endpoint reference */}
-              <div className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground font-mono break-all">
-                POST {submitUrl || "(loading…)"}
+              {/* Endpoint references */}
+              <div className="grid gap-1.5 rounded-lg bg-muted px-3 py-2.5 text-xs text-muted-foreground font-mono break-all">
+                <div>GET  {schemaUrl || "(loading…)"}</div>
+                <div>POST {submitUrl || "(loading…)"}</div>
               </div>
 
               <Tabs defaultValue="js" className="gap-3">
@@ -113,6 +154,9 @@ export function EmbedDialog({ formId, open, onOpenChange }: EmbedDialogProps) {
                     </TabsTrigger>
                     <TabsTrigger value="html">
                       <FileCode2 className="size-3.5" /> HTML form
+                    </TabsTrigger>
+                    <TabsTrigger value="headless">
+                      <Braces className="size-3.5" /> Headless API
                     </TabsTrigger>
                   </TabsList>
                 </div>
@@ -132,13 +176,26 @@ export function EmbedDialog({ formId, open, onOpenChange }: EmbedDialogProps) {
 
                 <TabsContent value="html" className="flex flex-col gap-2">
                   <p className="text-xs text-muted-foreground">
-                    A plain HTML form. Works without JavaScript — posts directly
-                    to the submit endpoint.
+                    A plain HTML form. Works without JavaScript — renders a
+                    styled confirmation page (or redirects) on submit.
                   </p>
                   <CodeBlock
                     code={htmlSnippet}
                     onCopy={() => copy("html", htmlSnippet)}
                     copied={copied === "html"}
+                  />
+                </TabsContent>
+
+                <TabsContent value="headless" className="flex flex-col gap-2">
+                  <p className="text-xs text-muted-foreground">
+                    Build forms using your own site&apos;s design system. Fetch
+                    this form&apos;s dynamic fields by ID (<code className="font-mono text-foreground">{form.id}</code>)
+                    and POST values as flat JSON or inside <code className="font-mono text-foreground">{`{ fields: ... }`}</code>.
+                  </p>
+                  <CodeBlock
+                    code={headlessSnippet}
+                    onCopy={() => copy("headless", headlessSnippet)}
+                    copied={copied === "headless"}
                   />
                 </TabsContent>
               </Tabs>

@@ -168,7 +168,7 @@ export const NODE_CATEGORIES: NodeCategory[] = [
     description: "Entry events and recurring cron schedules",
     accentDot: "bg-amber-500",
     accentText: "text-amber-700 dark:text-amber-400",
-    types: ["trigger", "cron"],
+    types: ["trigger"],
   },
   {
     id: "messaging",

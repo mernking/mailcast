@@ -2,10 +2,10 @@ import Link from "next/link";
 import { Logo } from "./logo";
 
 const FOOTER_LINKS: { label: string; href: string }[] = [
-  { label: "Features", href: "#features" },
-  { label: "Workflow", href: "#how" },
-  { label: "Self-Hosted", href: "#self-hosted" },
-  { label: "FAQ", href: "#faq" },
+  { label: "Features", href: "/#features" },
+  { label: "Workflow", href: "/#how" },
+  { label: "Docs", href: "/docs" },
+  { label: "FAQ", href: "/#faq" },
   { label: "Blog", href: "/blog" },
 ];
 

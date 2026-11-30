@@ -154,13 +154,22 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             <div className="text-[11px] text-sidebar-foreground/55 leading-snug">
               Own your Gmail SMTP, contacts &amp; Telegram flows.
             </div>
-            <Link
-              href="/"
-              onClick={() => onNavigate?.()}
-              className="text-xs text-sidebar-foreground/70 underline-offset-2 hover:underline"
-            >
-              Back to site
-            </Link>
+            <div className="flex items-center gap-3">
+              <Link
+                href="/docs"
+                onClick={() => onNavigate?.()}
+                className="text-xs text-sidebar-foreground/75 underline-offset-2 hover:underline"
+              >
+                Docs
+              </Link>
+              <Link
+                href="/"
+                onClick={() => onNavigate?.()}
+                className="text-xs text-sidebar-foreground/70 underline-offset-2 hover:underline"
+              >
+                Back to site
+              </Link>
+            </div>
             <SignOutButton />
           </div>
         )}
