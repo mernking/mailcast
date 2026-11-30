@@ -17,7 +17,6 @@ import { useFetch, apiFetch, fmtDate } from "../use-api";
 import { SectionHeading } from "../section-heading";
 import { EmptyState } from "../empty-state";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   AlertDialog,
@@ -50,12 +49,27 @@ export function FormsSection() {
   const forms = data || [];
   const workflows = workflowsData || [];
 
-  // Builder dialog. null = closed, "new" = create mode, real id = edit mode.
+  // null = list view, "new" = create mode, real id = edit mode.
   const [editing, setEditing] = useState<string | null>(null);
   const [embedForId, setEmbedForId] = useState<string | null>(null);
   const [submissionsForId, setSubmissionsForId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  if (editing !== null) {
+    return (
+      <FormBuilder
+        formId={editing}
+        onClose={() => setEditing(null)}
+        onSaved={(savedId, openEmbed) => {
+          setEditing(null);
+          refetch();
+          refetchWorkflows();
+          if (openEmbed) setEmbedForId(savedId);
+        }}
+      />
+    );
+  }
 
   const confirmDelete = async () => {
     if (!deletingId) return;
@@ -76,7 +90,7 @@ export function FormsSection() {
     <div className="flex flex-col gap-6 max-w-6xl mx-auto w-full">
       <SectionHeading
         title="Forms"
-        description="Design signup forms, embed them anywhere, and grow your list."
+        description="Design signup forms with custom themes, media assets, and standard templates, then embed them anywhere."
         action={
           <Button
             className="rounded-full"
@@ -97,7 +111,7 @@ export function FormsSection() {
         <EmptyState
           icon={RectangleHorizontal}
           title="No forms yet"
-          description="Create a signup form, embed it on your site, and every submission becomes a contact."
+          description="Pick a standard form template or design one from scratch with your brand assets and workflows."
           actionLabel="Create your first form"
           onAction={() => setEditing("new")}
         />
@@ -123,18 +137,6 @@ export function FormsSection() {
           })}
         </div>
       )}
-
-      {/* Builder */}
-      <FormBuilder
-        formId={editing}
-        onClose={() => setEditing(null)}
-        onSaved={(savedId, openEmbed) => {
-          setEditing(null);
-          refetch();
-          refetchWorkflows();
-          if (openEmbed) setEmbedForId(savedId);
-        }}
-      />
 
       {/* Embed */}
       <EmbedDialog
@@ -235,32 +237,31 @@ function FormCard({
       </div>
 
       {/* Mini preview */}
-      <div className="rounded-xl bg-muted/40 p-3 flex justify-center">
+      <div
+        className="rounded-xl border border-border/60 p-3 flex justify-center overflow-hidden"
+        style={{ backgroundColor: form.design?.canvasBg || undefined }}
+      >
         <FormPreview
           fields={form.fields}
           buttonText={form.buttonText}
           accentColor={form.accentColor}
           backgroundColor={form.backgroundColor}
           textColor={form.textColor}
+          design={form.design}
+          compact
         />
       </div>
 
-      {/* Tags & linked automations */}
+      {/* Metadata, tags & linked automations */}
       <div className="flex flex-col gap-1.5">
-        <div className="flex flex-wrap gap-1 min-h-[20px]">
-          {tags.length > 0 ? (
-            tags.map((t) => (
-              <Badge
-                key={t}
-                variant="secondary"
-                className="font-normal text-[11px]"
-              >
-                {t}
-              </Badge>
-            ))
-          ) : (
-            <span className="text-xs text-muted-foreground">No tags</span>
-          )}
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
+          <span>
+            {form.fields.length} field{form.fields.length === 1 ? "" : "s"}
+            {form.design?.layout ? ` · ${form.design.layout}` : ""}
+          </span>
+          <span className="truncate">
+            {tags.length > 0 ? tags.join(", ") : "No tags"}
+          </span>
         </div>
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5 truncate">

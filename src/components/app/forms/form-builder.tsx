@@ -1,70 +1,83 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
-  Plus,
-  Trash2,
-  ArrowUp,
-  ArrowDown,
-  Loader2,
-  Save,
+  AlignLeft,
+  ArrowLeft,
+  BookmarkPlus,
+  CheckCircle2,
+  CheckSquare,
+  ChevronDownSquare,
   Code2,
   Eye,
-  Users,
-  Link as LinkIcon,
-  Workflow,
-  ExternalLink,
+  Image as ImageIcon,
+  Layers,
+  LayoutTemplate,
+  Loader2,
+  Mail,
+  Monitor,
+  MousePointerClick,
+  Phone,
+  Plus,
+  Redo2,
+  Save,
+  Send,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  Type,
+  Undo2,
+  User,
 } from "lucide-react";
+
 import { apiFetch, useFetch } from "../use-api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { Separator } from "@/components/ui/separator";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { FormPreview } from "./form-preview";
 import {
+  DEFAULT_FORM_DESIGN,
+  FORM_STARTER_TEMPLATES,
+  normalizeFormDesign,
   type FieldType,
+  type FormDesign,
   type FormField,
+  type FormStarterTemplate,
+  type FormThemePreset,
+} from "@/lib/form-builder";
+import { cn } from "@/lib/utils";
+import { FormPreview, type StudioSelection } from "./form-preview";
+import {
+  FormInspector,
+  LINK_CREATE,
+  LINK_NONE,
+  type GroupSummary,
+  type WorkflowOption,
+} from "./form-inspector";
+import {
   type FormFull,
   type LinkedGroup,
-  FIELD_TYPE_LABELS,
   NEW_FORM_DEFAULTS,
   suggestName,
 } from "./types";
 
-interface GroupSummary {
+interface SavedFormTemplate {
   id: string;
   name: string;
-  description?: string | null;
-  color: string;
-  formId?: string | null;
-  formName?: string | null;
-  contactCount: number;
-  createdAt: string;
-}
-
-interface WorkflowOption {
-  id: string;
-  name: string;
-  trigger: string;
-  triggerConfig: { formId?: string };
-  enabled: boolean;
+  fields: FormField[];
+  buttonText: string;
+  successMessage: string;
+  tagsToAdd: string;
+  design: FormDesign;
+  updatedAt: string;
 }
 
 interface FormBuilderProps {
@@ -78,113 +91,236 @@ interface FormBuilderProps {
   onSaved: (savedId: string, openEmbed: boolean) => void;
 }
 
-/** Sentinel sent to the API to mean "clear the current link". */
-const LINK_NONE = "__none__";
-/** Sentinel used in the Select UI for "auto-create a new group". */
-const LINK_CREATE = "__create__";
+interface StudioSnapshot {
+  fields: FormField[];
+  buttonText: string;
+  design: FormDesign;
+}
 
-function emptyField(): FormField {
-  return {
-    name: "",
-    label: "",
+const ELEMENT_PALETTE: Array<{
+  type: FieldType;
+  label: string;
+  hint: string;
+  icon: typeof Mail;
+  defaultLabel: string;
+  defaultName: string;
+  defaultPlaceholder: string;
+}> = [
+  {
+    type: "email",
+    label: "Email",
+    hint: "Primary contact address",
+    icon: Mail,
+    defaultLabel: "Email Address",
+    defaultName: "email",
+    defaultPlaceholder: "you@example.com",
+  },
+  {
+    type: "name",
+    label: "Full Name",
+    hint: "Subscriber name",
+    icon: User,
+    defaultLabel: "Full Name",
+    defaultName: "name",
+    defaultPlaceholder: "Alex Morgan",
+  },
+  {
     type: "text",
-    required: false,
-    placeholder: "",
+    label: "Short Text",
+    hint: "Company, role, website",
+    icon: Type,
+    defaultLabel: "Company",
+    defaultName: "company",
+    defaultPlaceholder: "Acme Inc.",
+  },
+  {
+    type: "textarea",
+    label: "Long Text",
+    hint: "Notes or inquiry box",
+    icon: AlignLeft,
+    defaultLabel: "Message",
+    defaultName: "message",
+    defaultPlaceholder: "Share a brief note…",
+  },
+  {
+    type: "phone",
+    label: "Phone",
+    hint: "SMS / callback number",
+    icon: Phone,
+    defaultLabel: "Phone Number",
+    defaultName: "phone",
+    defaultPlaceholder: "+1 555 014 8821",
+  },
+  {
+    type: "telegram",
+    label: "Telegram @",
+    hint: "Bot opt-in handle",
+    icon: Send,
+    defaultLabel: "Telegram Handle",
+    defaultName: "telegram",
+    defaultPlaceholder: "username",
+  },
+  {
+    type: "select",
+    label: "Dropdown",
+    hint: "Multiple choice menu",
+    icon: ChevronDownSquare,
+    defaultLabel: "Preference",
+    defaultName: "preference",
+    defaultPlaceholder: "",
+  },
+  {
+    type: "checkbox",
+    label: "Checkbox",
+    hint: "GDPR consent / opt-in",
+    icon: CheckSquare,
+    defaultLabel: "Yes, send me occasional updates",
+    defaultName: "marketing_consent",
+    defaultPlaceholder: "",
+  },
+];
+
+const TEMPLATE_CATEGORIES: Array<"All" | FormStarterTemplate["category"]> = [
+  "All",
+  "Newsletter",
+  "Lead Magnet",
+  "Waitlist",
+  "Event",
+  "Contact",
+  "Community",
+  "Feedback",
+  "E-Commerce",
+];
+
+function cloneSnapshot(s: StudioSnapshot): StudioSnapshot {
+  return {
+    buttonText: s.buttonText,
+    fields: s.fields.map((f) => ({
+      ...f,
+      options: f.options ? [...f.options] : undefined,
+    })),
+    design: { ...s.design },
   };
+}
+
+function uniqueFieldKey(base: string, existing: FormField[]): string {
+  const taken = new Set(existing.map((f) => f.name.toLowerCase()));
+  if (!taken.has(base.toLowerCase())) return base;
+  let i = 2;
+  while (taken.has(`${base}_${i}`.toLowerCase())) i++;
+  return `${base}_${i}`;
 }
 
 export function FormBuilder({ formId, onClose, onSaved }: FormBuilderProps) {
   const open = formId !== null;
   const isNew = formId === "new";
 
-  // Only fetch when there is a concrete id (not "new" and not null).
-  const fetchUrl =
-    open && !isNew && formId ? `/api/forms/${formId}` : null;
+  const fetchUrl = open && !isNew && formId ? `/api/forms/${formId}` : null;
   const { data: loaded, loading } = useFetch<FormFull>(fetchUrl);
   const { data: groupsData, refetch: refetchGroups } =
     useFetch<GroupSummary[]>("/api/groups");
   const { data: workflowsData, refetch: refetchWorkflows } =
     useFetch<WorkflowOption[]>("/api/workflows");
-  const groups = groupsData || [];
-  const workflows = useMemo(() => workflowsData || [], [workflowsData]);
+  const { data: savedTemplatesData, refetch: refetchSavedTemplates } =
+    useFetch<SavedFormTemplate[]>("/api/forms/templates");
 
-  const ready = open && (isNew || (loaded != null && loaded.id === formId));
+  if (!open) return null;
+
+  const ready = isNew || (loaded != null && loaded.id === formId);
+
+  if (!ready) {
+    return (
+      <div className="flex h-[calc(100vh-7rem)] flex-col items-center justify-center rounded-xl border bg-card text-muted-foreground">
+        {loading || !isNew ? (
+          <>
+            <Loader2 className="size-5 animate-spin" />
+            <span className="mt-2 text-sm">Loading Form Studio…</span>
+          </>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-5xl max-h-[92vh] overflow-hidden flex flex-col gap-0 p-0">
-        <DialogHeader className="px-6 pt-6 pb-4 border-b">
-          <DialogTitle className="font-serif text-xl">
-            {isNew ? "New form" : "Edit form"}
-          </DialogTitle>
-          <DialogDescription>
-            Design your signup form. The preview on the right shows exactly
-            what gets embedded on your site.
-          </DialogDescription>
-        </DialogHeader>
-
-        {ready ? (
-          <FormBuilderInner
-            key={isNew ? "new" : loaded!.id}
-            formId={formId!}
-            isNew={isNew}
-            initialForm={isNew ? null : loaded!}
-            groups={groups}
-            workflows={workflows}
-            refetchGroups={refetchGroups}
-            refetchWorkflows={refetchWorkflows}
-            onClose={onClose}
-            onSaved={onSaved}
-          />
-        ) : (
-          <div className="flex-1 flex items-center justify-center py-20 text-muted-foreground">
-            {loading || (open && !isNew) ? (
-              <>
-                <Loader2 className="size-5 animate-spin" />
-                <span className="ml-2 text-sm">Loading form…</span>
-              </>
-            ) : null}
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
+    <FormStudioInner
+      key={isNew ? "new" : loaded!.id}
+      formId={formId!}
+      isNew={isNew}
+      initialForm={isNew ? null : loaded!}
+      groups={groupsData || []}
+      workflows={workflowsData || []}
+      savedTemplates={savedTemplatesData || []}
+      refetchGroups={refetchGroups}
+      refetchWorkflows={refetchWorkflows}
+      refetchSavedTemplates={refetchSavedTemplates}
+      onClose={onClose}
+      onSaved={onSaved}
+    />
   );
 }
 
-interface FormBuilderInnerProps {
+interface FormStudioInnerProps {
   formId: string;
   isNew: boolean;
   initialForm: FormFull | null;
   groups: GroupSummary[];
   workflows: WorkflowOption[];
+  savedTemplates: SavedFormTemplate[];
   refetchGroups: () => void;
   refetchWorkflows: () => void;
+  refetchSavedTemplates: () => void;
   onClose: () => void;
   onSaved: (savedId: string, openEmbed: boolean) => void;
 }
 
-function FormBuilderInner({
+function FormStudioInner({
   formId,
   isNew,
   initialForm,
   groups,
   workflows,
+  savedTemplates,
   refetchGroups,
   refetchWorkflows,
+  refetchSavedTemplates,
   onClose,
   onSaved,
-}: FormBuilderInnerProps) {
-  const router = useRouter();
-
-  const [name, setName] = useState(initialForm?.name ?? "");
-  const [fields, setFields] = useState<FormField[]>(
-    initialForm?.fields && initialForm.fields.length > 0
-      ? initialForm.fields
-      : NEW_FORM_DEFAULTS.fields
+}: FormStudioInnerProps) {
+  const initialDesign = useMemo(
+    () =>
+      normalizeFormDesign(initialForm?.design, {
+        accentColor: initialForm?.accentColor ?? NEW_FORM_DEFAULTS.accentColor,
+        backgroundColor:
+          initialForm?.backgroundColor ?? NEW_FORM_DEFAULTS.backgroundColor,
+        textColor: initialForm?.textColor ?? NEW_FORM_DEFAULTS.textColor,
+        name: initialForm?.name || undefined,
+      }),
+    [initialForm]
   );
+
+  const initialFields = useMemo(
+    () =>
+      initialForm?.fields && initialForm.fields.length > 0
+        ? initialForm.fields.map((f, idx) => ({
+            ...f,
+            id: f.id || `f_${idx}_${f.name}`,
+          }))
+        : NEW_FORM_DEFAULTS.fields.map((f, idx) => ({
+            ...f,
+            id: f.id || `f_${idx}_${f.name}`,
+          })),
+    [initialForm]
+  );
+
+  // Core studio document state
+  const [name, setName] = useState(initialForm?.name ?? "");
+  const [fields, setFields] = useState<FormField[]>(initialFields);
   const [buttonText, setButtonText] = useState(
     initialForm?.buttonText ?? NEW_FORM_DEFAULTS.buttonText
   );
+  const [design, setDesign] = useState<FormDesign>(initialDesign);
+
+  // Behavior & integration settings
   const [successMessage, setSuccessMessage] = useState(
     initialForm?.successMessage ?? NEW_FORM_DEFAULTS.successMessage
   );
@@ -192,23 +328,11 @@ function FormBuilderInner({
     initialForm?.redirectUrl ?? ""
   );
   const [tagsToAdd, setTagsToAdd] = useState(initialForm?.tagsToAdd ?? "");
-  const [accentColor, setAccentColor] = useState(
-    initialForm?.accentColor ?? NEW_FORM_DEFAULTS.accentColor
-  );
-  const [backgroundColor, setBackgroundColor] = useState(
-    initialForm?.backgroundColor ?? NEW_FORM_DEFAULTS.backgroundColor
-  );
-  const [textColor, setTextColor] = useState(
-    initialForm?.textColor ?? NEW_FORM_DEFAULTS.textColor
-  );
-
-  // Group-link state. `linkMode` drives the Select; `linkedGroup` is what
-  // the server last told us is linked (used for the read-only display).
   const [linkedGroup, setLinkedGroup] = useState<LinkedGroup | null>(
     initialForm?.linkedGroup ?? null
   );
   const [linkMode, setLinkMode] = useState<string>(
-    initialForm?.linkedGroup ? initialForm.linkedGroup.id : "none"
+    initialForm?.linkedGroup ? initialForm.linkedGroup.id : LINK_NONE
   );
 
   const defaultWorkflowId = useMemo(() => {
@@ -223,55 +347,279 @@ function FormBuilderInner({
   const [workflowOverride, setWorkflowOverride] = useState<string | null>(null);
   const linkedWorkflowId = workflowOverride ?? defaultWorkflowId;
 
+  // Undo / redo history stacks
+  const [undoStack, setUndoStack] = useState<StudioSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<StudioSnapshot[]>([]);
+
+  // Studio UI navigation state
+  const [leftTab, setLeftTab] = useState<"elements" | "templates">(
+    isNew ? "templates" : "elements"
+  );
+  const [templateCat, setTemplateCat] = useState<
+    "All" | FormStarterTemplate["category"]
+  >("All");
+  const [inspectorTab, setInspectorTab] = useState<
+    "element" | "theme" | "settings"
+  >("element");
+  const [selected, setSelected] = useState<StudioSelection | null>({
+    kind: "header",
+  });
+  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
+  const [showSubmitted, setShowSubmitted] = useState(false);
+
+  // Saving & template dialog state
   const [saving, setSaving] = useState(false);
+  const [saveTplOpen, setSaveTplOpen] = useState(false);
+  const [tplName, setTplName] = useState("");
+  const [savingTpl, setSavingTpl] = useState(false);
+
+  const pushSnapshot = useCallback(
+    (curr: StudioSnapshot) => {
+      setUndoStack((prev) => [...prev.slice(-29), cloneSnapshot(curr)]);
+      setRedoStack([]);
+    },
+    []
+  );
+
+  const commitChange = useCallback(
+    (next: Partial<StudioSnapshot>, recordUndo = true) => {
+      if (recordUndo) {
+        pushSnapshot({ fields, buttonText, design });
+      }
+      if (next.fields !== undefined) setFields(next.fields);
+      if (next.buttonText !== undefined) setButtonText(next.buttonText);
+      if (next.design !== undefined) setDesign(next.design);
+    },
+    [buttonText, design, fields, pushSnapshot]
+  );
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setRedoStack((r) => [...r, cloneSnapshot({ fields, buttonText, design })]);
+    setUndoStack((u) => u.slice(0, -1));
+    setFields(prev.fields);
+    setButtonText(prev.buttonText);
+    setDesign(prev.design);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setUndoStack((u) => [...u, cloneSnapshot({ fields, buttonText, design })]);
+    setRedoStack((r) => r.slice(0, -1));
+    setFields(next.fields);
+    setButtonText(next.buttonText);
+    setDesign(next.design);
+  };
 
   const hasEmailField = useMemo(
     () => fields.some((f) => f.name.toLowerCase() === "email"),
     [fields]
   );
 
+  // Field operations
+  const addFieldOfType = (preset: (typeof ELEMENT_PALETTE)[number]) => {
+    const key = uniqueFieldKey(preset.defaultName, fields);
+    const nextField: FormField = {
+      id: `f_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      name: key,
+      label: preset.defaultLabel,
+      type: preset.type,
+      required: preset.type === "email",
+      placeholder: preset.defaultPlaceholder || undefined,
+      options: preset.type === "select" ? ["Option A", "Option B"] : undefined,
+      width: "full",
+    };
+    const nextFields = [...fields, nextField];
+    commitChange({ fields: nextFields });
+    setSelected({ kind: "field", index: nextFields.length - 1 });
+    setInspectorTab("element");
+    setShowSubmitted(false);
+  };
+
   const updateField = (idx: number, patch: Partial<FormField>) => {
-    setFields((prev) =>
-      prev.map((f, i) => (i === idx ? { ...f, ...patch } : f))
-    );
+    const nextFields = fields.map((f, i) => (i === idx ? { ...f, ...patch } : f));
+    commitChange({ fields: nextFields }, false);
   };
 
-  const updateLabel = (idx: number, label: string) => {
-    setFields((prev) =>
-      prev.map((f, i) => {
-        if (i !== idx) return f;
-        // Auto-suggest the name field from the label only when the current
-        // name is empty or was previously auto-derived from the prior label.
-        const shouldAuto =
-          !f.name || f.name === suggestName(f.label) || f.name === "field";
-        return {
-          ...f,
-          label,
-          name: shouldAuto ? suggestName(label) : f.name,
-        };
-      })
-    );
-  };
-
-  const addField = () => {
-    setFields((prev) => [...prev, emptyField()]);
-  };
-
-  const removeField = (idx: number) => {
-    setFields((prev) => prev.filter((_, i) => i !== idx));
+  const updateFieldLabel = (idx: number, label: string) => {
+    const nextFields = fields.map((f, i) => {
+      if (i !== idx) return f;
+      const shouldAuto =
+        !f.name || f.name === suggestName(f.label) || f.name === "field";
+      return {
+        ...f,
+        label,
+        name: shouldAuto ? suggestName(label) : f.name,
+      };
+    });
+    commitChange({ fields: nextFields }, false);
   };
 
   const moveField = (idx: number, dir: -1 | 1) => {
-    setFields((prev) => {
-      const next = [...prev];
-      const target = idx + dir;
-      if (target < 0 || target >= next.length) return prev;
-      [next[idx], next[target]] = [next[target], next[idx]];
-      return next;
-    });
+    const target = idx + dir;
+    if (target < 0 || target >= fields.length) return;
+    const next = [...fields];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    commitChange({ fields: next });
+    setSelected({ kind: "field", index: target });
   };
 
+  const duplicateField = (idx: number) => {
+    const src = fields[idx];
+    if (!src) return;
+    const copy: FormField = {
+      ...src,
+      id: `f_${Date.now().toString(36)}_dup`,
+      name: uniqueFieldKey(src.name || "field", fields),
+      label: `${src.label} (Copy)`,
+      options: src.options ? [...src.options] : undefined,
+    };
+    const next = [...fields.slice(0, idx + 1), copy, ...fields.slice(idx + 1)];
+    commitChange({ fields: next });
+    setSelected({ kind: "field", index: idx + 1 });
+    setInspectorTab("element");
+  };
+
+  const deleteField = (idx: number) => {
+    const next = fields.filter((_, i) => i !== idx);
+    commitChange({ fields: next });
+    if (selected?.kind === "field") {
+      if (next.length === 0) {
+        setSelected({ kind: "header" });
+      } else if (selected.index >= next.length) {
+        setSelected({ kind: "field", index: next.length - 1 });
+      }
+    }
+  };
+
+  // Theme & Template operations
+  const updateDesign = (patch: Partial<FormDesign>) => {
+    setDesign((prev) => ({ ...prev, ...patch }));
+  };
+
+  const applyThemePreset = (preset: FormThemePreset) => {
+    const nextDesign: FormDesign = {
+      ...design,
+      ...preset.palette,
+    };
+    commitChange({ design: nextDesign });
+    toast.success(`Applied "${preset.name}" theme`);
+  };
+
+  const applyStarterTemplate = (tpl: FormStarterTemplate) => {
+    commitChange({
+      fields: tpl.fields.map((f, idx) => ({
+        ...f,
+        id: f.id || `tpl_${idx}_${f.name}`,
+        options: f.options ? [...f.options] : undefined,
+      })),
+      buttonText: tpl.buttonText,
+      design: { ...tpl.design },
+    });
+    setSuccessMessage(tpl.successMessage);
+    setTagsToAdd(tpl.tagsToAdd);
+    if (!name.trim()) setName(tpl.name);
+    setShowSubmitted(false);
+    setSelected({ kind: "header" });
+    setInspectorTab("element");
+    toast.success(`Loaded "${tpl.name}" template`);
+  };
+
+  const applySavedTemplate = (tpl: SavedFormTemplate) => {
+    commitChange({
+      fields: tpl.fields.map((f, idx) => ({
+        ...f,
+        id: f.id || `saved_${idx}_${f.name}`,
+        options: f.options ? [...f.options] : undefined,
+      })),
+      buttonText: tpl.buttonText,
+      design: normalizeFormDesign(tpl.design),
+    });
+    setSuccessMessage(tpl.successMessage);
+    setTagsToAdd(tpl.tagsToAdd);
+    if (!name.trim()) setName(tpl.name);
+    setShowSubmitted(false);
+    toast.success(`Loaded saved template "${tpl.name}"`);
+  };
+
+  const handleSaveAsTemplate = async () => {
+    const clean = tplName.trim();
+    if (!clean) {
+      toast.error("Give your template a name");
+      return;
+    }
+    setSavingTpl(true);
+    try {
+      await apiFetch("/api/forms/templates", {
+        method: "POST",
+        body: JSON.stringify({
+          name: clean,
+          fields,
+          buttonText: buttonText.trim() || "Subscribe",
+          successMessage: successMessage.trim() || "Thanks for subscribing!",
+          tagsToAdd,
+          design,
+        }),
+      });
+      toast.success("Saved to form templates");
+      setSaveTplOpen(false);
+      setTplName("");
+      refetchSavedTemplates();
+      setLeftTab("templates");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save template");
+    } finally {
+      setSavingTpl(false);
+    }
+  };
+
+  const handleDeleteSavedTemplate = async (id: string) => {
+    try {
+      await apiFetch(`/api/forms/templates/${id}`, { method: "DELETE" });
+      toast.success("Template deleted");
+      refetchSavedTemplates();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not delete template"
+      );
+    }
+  };
+
+  const handleCanvasSelect = (sel: StudioSelection) => {
+    setSelected(sel);
+    if (sel.kind === "theme") {
+      setInspectorTab("theme");
+    } else {
+      setInspectorTab("element");
+    }
+  };
+
+  const focusCoverSection = () => {
+    if (design.layout === "card" || design.layout === "minimal") {
+      commitChange({ design: { ...design, layout: "banner" } });
+    }
+    setSelected({ kind: "hero" });
+    setInspectorTab("element");
+    setShowSubmitted(false);
+  };
+
+  const filteredStarters = useMemo(
+    () =>
+      templateCat === "All"
+        ? FORM_STARTER_TEMPLATES
+        : FORM_STARTER_TEMPLATES.filter((t) => t.category === templateCat),
+    [templateCat]
+  );
+
+  // Save form to backend
   const buildPayload = () => {
+    const cleanDesign: FormDesign = {
+      ...DEFAULT_FORM_DESIGN,
+      ...design,
+      version: 1,
+    };
     const payload: Record<string, unknown> = {
       name: name.trim(),
       fields,
@@ -279,20 +627,17 @@ function FormBuilderInner({
       successMessage: successMessage.trim(),
       redirectUrl: redirectUrl.trim() || null,
       tagsToAdd,
-      accentColor,
-      backgroundColor,
-      textColor,
+      accentColor: cleanDesign.accentColor,
+      backgroundColor: cleanDesign.cardBg,
+      textColor: cleanDesign.textColor,
+      design: cleanDesign,
     };
 
-    // Translate the Select's link mode into API instructions.
     if (linkMode === LINK_NONE) {
-      // Only send the clear instruction if there is currently a link to
-      // clear (avoids no-op PATCH errors when nothing else changed).
       if (linkedGroup) payload.linkGroupId = LINK_NONE;
     } else if (linkMode === LINK_CREATE) {
       payload.createGroupForForm = true;
-    } else if (linkMode && linkMode !== "none") {
-      // Existing group id — only send if it differs from what's linked.
+    } else if (linkMode) {
       if (!linkedGroup || linkedGroup.id !== linkMode) {
         payload.linkGroupId = linkMode;
       }
@@ -303,14 +648,11 @@ function FormBuilderInner({
   const validate = (): string | null => {
     if (!name.trim()) return "Give your form a name.";
     if (!hasEmailField)
-      return "Add an email field — every submission needs an email address.";
-    if (!buttonText.trim()) return "Button text cannot be empty.";
-    // Check duplicate field names.
-    const names = fields
-      .map((f) => f.name)
-      .filter((n) => n.trim() !== "");
+      return "Every form needs an Email field (field key: email).";
+    if (!buttonText.trim()) return "Submit button text cannot be empty.";
+    const names = fields.map((f) => f.name.trim()).filter(Boolean);
     const dupes = names.filter((n, i) => names.indexOf(n) !== i);
-    if (dupes.length > 0) return `Duplicate field name: "${dupes[0]}".`;
+    if (dupes.length > 0) return `Duplicate field key: "${dupes[0]}".`;
     return null;
   };
 
@@ -330,20 +672,25 @@ function FormBuilderInner({
           body: JSON.stringify(payload),
         });
         toast.success("Form created");
-      } else if (formId) {
+      } else {
         saved = await apiFetch<FormFull>(`/api/forms/${formId}`, {
           method: "PATCH",
           body: JSON.stringify(payload),
         });
         toast.success("Form saved");
-      } else {
-        throw new Error("No form to save");
       }
-      // If user selected a workflow to link to this form, update its trigger & trigger node
+
       if (linkedWorkflowId && linkedWorkflowId !== "__none__") {
         try {
           const wfDetail = await apiFetch<{
-            steps?: { nodes?: Array<{ id: string; type: string; data: Record<string, unknown> }>; edges?: unknown[] };
+            steps?: {
+              nodes?: Array<{
+                id: string;
+                type: string;
+                data: Record<string, unknown>;
+              }>;
+              edges?: unknown[];
+            };
           }>(`/api/workflows/${linkedWorkflowId}`);
           const nextSteps = wfDetail.steps
             ? {
@@ -374,9 +721,9 @@ function FormBuilderInner({
           toast.error("Form saved, but could not link automation");
         }
       }
-      // Reflect the freshly-resolved link locally.
+
       setLinkedGroup(saved.linkedGroup ?? null);
-      setLinkMode(saved.linkedGroup ? saved.linkedGroup.id : "none");
+      setLinkMode(saved.linkedGroup ? saved.linkedGroup.id : LINK_NONE);
       refetchGroups();
       onSaved(saved.id, openEmbed);
     } catch (e) {
@@ -387,479 +734,575 @@ function FormBuilderInner({
   };
 
   return (
-    <>
-      <div className="flex-1 overflow-y-auto scroll-thin">
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-0">
-              {/* Editor column */}
-              <div className="p-6 flex flex-col gap-6 border-b lg:border-b-0 lg:border-r">
-                {/* Form identity */}
-                <section className="flex flex-col gap-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Details
-                  </h3>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="fb-name">Form name</Label>
-                    <Input
-                      id="fb-name"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="Newsletter signup"
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      Internal label — only you see this.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="fb-button">Button text</Label>
-                      <Input
-                        id="fb-button"
-                        value={buttonText}
-                        onChange={(e) => setButtonText(e.target.value)}
-                        placeholder="Subscribe"
-                      />
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="fb-tags">Tags to add</Label>
-                      <Input
-                        id="fb-tags"
-                        value={tagsToAdd}
-                        onChange={(e) => setTagsToAdd(e.target.value)}
-                        placeholder="newsletter, waitlist"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="fb-success">Success message</Label>
-                    <Input
-                      id="fb-success"
-                      value={successMessage}
-                      onChange={(e) => setSuccessMessage(e.target.value)}
-                      placeholder="Thanks for subscribing!"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="fb-redirect">Redirect URL (optional)</Label>
-                    <Input
-                      id="fb-redirect"
-                      value={redirectUrl}
-                      onChange={(e) => setRedirectUrl(e.target.value)}
-                      placeholder="https://yoursite.com/welcome"
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      If set, the JS embed redirects here on success instead of
-                      showing the message.
-                    </p>
-                  </div>
-                </section>
-
-                <Separator />
-
-                {/* Fields editor */}
-                <section className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Fields
-                    </h3>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="rounded-full"
-                      onClick={addField}
-                      type="button"
-                    >
-                      <Plus className="size-3.5" /> Add field
-                    </Button>
-                  </div>
-
-                  {!hasEmailField && (
-                    <div className="rounded-lg border border-chart-1/40 bg-chart-1/10 px-3 py-2 text-xs text-chart-1">
-                      Every form needs an email field — submissions are stored
-                      against the contact&apos;s email.
-                    </div>
-                  )}
-
-                  <div className="flex flex-col gap-3">
-                    {fields.map((f, idx) => (
-                      <FieldRow
-                        key={idx}
-                        field={f}
-                        index={idx}
-                        total={fields.length}
-                        onChange={(patch) => updateField(idx, patch)}
-                        onLabelChange={(label) => updateLabel(idx, label)}
-                        onRemove={() => removeField(idx)}
-                        onMove={(dir) => moveField(idx, dir)}
-                      />
-                    ))}
-                    {fields.length === 0 && (
-                      <div className="text-sm text-muted-foreground rounded-lg border border-dashed p-4 text-center">
-                        No fields yet. Add an email field to start.
-                      </div>
-                    )}
-                  </div>
-                </section>
-
-                <Separator />
-
-                {/* Recipient group */}
-                <section className="flex flex-col gap-3">
-                  <div className="flex items-center gap-2">
-                    <Users className="size-3.5 text-muted-foreground" />
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Recipient group
-                    </h3>
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="fb-group">Link a contact group</Label>
-                    <Select
-                      value={linkMode}
-                      onValueChange={(v) => setLinkMode(v)}
-                    >
-                      <SelectTrigger id="fb-group" className="w-full">
-                        <SelectValue placeholder="No group linked" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={LINK_NONE}>
-                          No group (submissions only add to your list)
-                        </SelectItem>
-                        <SelectItem value={LINK_CREATE}>
-                          Create a new group for this form
-                        </SelectItem>
-                        {groups.length > 0 && (
-                          <>
-                            <SelectItem value="divider-existing" disabled>
-                              — Existing groups —
-                            </SelectItem>
-                            {groups.map((g) => (
-                              <SelectItem
-                                key={g.id}
-                                value={g.id}
-                                disabled={!!g.formId && g.formId !== formId}
-                              >
-                                <span className="inline-flex items-center gap-2">
-                                  <span
-                                    className="size-2 rounded-full"
-                                    style={{ backgroundColor: g.color }}
-                                    aria-hidden
-                                  />
-                                  {g.name}
-                                  {g.contactCount > 0 && (
-                                    <span className="text-muted-foreground">
-                                      ({g.contactCount})
-                                    </span>
-                                  )}
-                                  {!!g.formId && g.formId !== formId && (
-                                    <span className="text-muted-foreground">
-                                      · linked to {g.formName || "another form"}
-                                    </span>
-                                  )}
-                                </span>
-                              </SelectItem>
-                            ))}
-                          </>
-                        )}
-                      </SelectContent>
-                    </Select>
-                    {linkedGroup && (
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <LinkIcon className="size-3" />
-                        Currently linked to{" "}
-                        <span className="font-medium text-foreground">
-                          {linkedGroup.name}
-                        </span>
-                        . Submissions will be added there automatically.
-                      </div>
-                    )}
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      Submissions to this form are automatically added to the
-                      linked group. Pick an existing group, create one for this
-                      form, or leave it unlinked.
-                    </p>
-                  </div>
-                </section>
-
-                <Separator />
-
-                {/* Linked automation */}
-                <section className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Workflow className="size-3.5 text-muted-foreground" />
-                      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                        Linked Automation
-                      </h3>
-                    </div>
-                    {!isNew && formId && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 px-2 text-xs"
-                        onClick={() => {
-                          onClose();
-                          router.push(`/dashboard/automations?newFormId=${formId}`);
-                        }}
-                      >
-                        New automation <ExternalLink className="size-3" />
-                      </Button>
-                    )}
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="fb-workflow">Trigger an automation on submit</Label>
-                    <Select
-                      value={linkedWorkflowId}
-                      onValueChange={setWorkflowOverride}
-                    >
-                      <SelectTrigger id="fb-workflow" className="w-full">
-                        <SelectValue placeholder="No automation linked" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__none__">
-                          No automation linked
-                        </SelectItem>
-                        {workflows.map((w) => (
-                          <SelectItem key={w.id} value={w.id}>
-                            {w.name} ({w.enabled ? "Enabled" : "Paused"})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
-                      Every submission to this form will immediately enroll
-                      subscribers into the linked automation workflow.
-                    </p>
-                  </div>
-                </section>
-
-                <Separator />
-
-                {/* Colors */}
-                <section className="flex flex-col gap-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Colors
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <ColorInput
-                      label="Accent"
-                      value={accentColor}
-                      onChange={setAccentColor}
-                    />
-                    <ColorInput
-                      label="Background"
-                      value={backgroundColor}
-                      onChange={setBackgroundColor}
-                    />
-                    <ColorInput
-                      label="Text"
-                      value={textColor}
-                      onChange={setTextColor}
-                    />
-                  </div>
-                </section>
-              </div>
-
-              {/* Preview column */}
-              <div className="bg-muted/40 p-6 flex flex-col gap-4">
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  <Eye className="size-3.5" /> Live preview
-                </div>
-                <FormPreview
-                  fields={fields}
-                  buttonText={buttonText}
-                  accentColor={accentColor}
-                  backgroundColor={backgroundColor}
-                  textColor={textColor}
-                  successMessage={successMessage}
-                />
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  This is what visitors will see on your site. Colors and fields
-                  update as you edit.
-                </p>
-              </div>
-            </div>
+    <div className="flex flex-col h-[calc(100vh-7rem)] gap-3">
+      {/* Studio Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3.5 py-2.5 shadow-sm">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+            className="h-8 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground shrink-0 whitespace-nowrap"
+          >
+            <ArrowLeft className="size-4" />
+            All forms
+          </Button>
+          <span className="h-5 w-px bg-border shrink-0" aria-hidden />
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Untitled form"
+            aria-label="Form name"
+            className="h-8 max-w-xs border-transparent bg-transparent px-2 text-sm font-semibold shadow-none hover:border-border focus-visible:border-border focus-visible:bg-background"
+          />
+          <span className="hidden xl:inline-flex items-center gap-2 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+            <span>
+              {fields.length} field{fields.length === 1 ? "" : "s"}
+            </span>
+            <span aria-hidden>·</span>
+            <span>{design.containerWidth}px</span>
+            <span aria-hidden>·</span>
+            <span className="capitalize">{design.layout}</span>
+          </span>
         </div>
 
-        {/* Footer actions */}
-        <div className="border-t px-6 py-4 flex flex-col-reverse sm:flex-row sm:justify-end gap-2 bg-card">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Undo / Redo */}
+          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              title="Undo"
+              className="h-7 w-7"
+            >
+              <Undo2 className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              title="Redo"
+              className="h-7 w-7"
+            >
+              <Redo2 className="size-3.5" />
+            </Button>
+          </div>
+
+          {/* Desktop / Mobile preview switch */}
+          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewport("desktop")}
+              title="Desktop preview"
+              className={cn(
+                "flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap",
+                viewport === "desktop"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Monitor className="size-3.5" />
+              <span className="hidden sm:inline">Desktop</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewport("mobile")}
+              title="Mobile preview"
+              className={cn(
+                "flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap",
+                viewport === "mobile"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Smartphone className="size-3.5" />
+              <span className="hidden sm:inline">Mobile</span>
+            </button>
+          </div>
+
+          {/* Submitted confirmation view toggle */}
           <Button
-            variant="outline"
-            onClick={onClose}
-            disabled={saving}
-            className="rounded-full"
+            type="button"
+            variant={showSubmitted ? "secondary" : "outline"}
+            size="sm"
+            onClick={() => setShowSubmitted((v) => !v)}
+            className="h-8 gap-1.5 text-xs whitespace-nowrap"
           >
-            Cancel
-          </Button>
-          <Button
-            onClick={() => save(false)}
-            disabled={saving}
-            className="rounded-full"
-          >
-            {saving ? (
-              <Loader2 className="size-4 animate-spin" />
+            {showSubmitted ? (
+              <CheckCircle2 className="size-3.5 text-emerald-600" />
             ) : (
-              <Save className="size-4" />
+              <Eye className="size-3.5" />
             )}
-            Save
+            {showSubmitted ? "Success view" : "Test success"}
           </Button>
+
+          {/* Save as reusable template */}
           <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setTplName(name.trim() ? `${name.trim()} Template` : "");
+              setSaveTplOpen(true);
+            }}
+            className="h-8 gap-1.5 text-xs whitespace-nowrap"
+          >
+            <BookmarkPlus className="size-3.5" />
+            <span className="hidden md:inline">Save template</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => save(true)}
             disabled={saving}
-            variant="secondary"
-            className="rounded-full"
+            className="h-8 gap-1.5 text-xs whitespace-nowrap"
+          >
+            <Code2 className="size-3.5" />
+            Save &amp; embed
+          </Button>
+
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => save(false)}
+            disabled={saving}
+            className="h-8 gap-1.5 text-xs whitespace-nowrap"
           >
             {saving ? (
-              <Loader2 className="size-4 animate-spin" />
+              <Loader2 className="size-3.5 animate-spin" />
             ) : (
-              <Code2 className="size-4" />
+              <Save className="size-3.5" />
             )}
-            Save &amp; get embed code
+            {isNew ? "Create form" : "Save changes"}
           </Button>
         </div>
-    </>
-  );
-}
+      </div>
 
-function FieldRow({
-  field,
-  index,
-  total,
-  onChange,
-  onLabelChange,
-  onRemove,
-  onMove,
-}: {
-  field: FormField;
-  index: number;
-  total: number;
-  onChange: (patch: Partial<FormField>) => void;
-  onLabelChange: (label: string) => void;
-  onRemove: () => void;
-  onMove: (dir: -1 | 1) => void;
-}) {
-  return (
-    <div className="rounded-xl border bg-card p-3 flex flex-col gap-2">
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px_130px_auto] gap-2 items-end">
-        <div className="flex flex-col gap-1">
-          <Label className="text-[11px] text-muted-foreground">Label</Label>
-          <Input
-            value={field.label}
-            onChange={(e) => onLabelChange(e.target.value)}
-            placeholder="Email"
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label className="text-[11px] text-muted-foreground">Field key</Label>
-          <Input
-            value={field.name}
-            onChange={(e) =>
-              onChange({
-                name: e.target.value
-                  .toLowerCase()
-                  .replace(/[^a-z0-9_]+/g, "_")
-                  .replace(/^_+|_+$/g, ""),
-              })
-            }
-            placeholder="email"
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label className="text-[11px] text-muted-foreground">Type</Label>
-          <Select
-            value={field.type}
-            onValueChange={(v) => onChange({ type: v as FieldType })}
-          >
-            <SelectTrigger className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {(Object.keys(FIELD_TYPE_LABELS) as FieldType[]).map((t) => (
-                <SelectItem key={t} value={t}>
-                  {FIELD_TYPE_LABELS[t]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            aria-label="Move up"
-            disabled={index === 0}
-            onClick={() => onMove(-1)}
-            type="button"
-          >
-            <ArrowUp className="size-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            aria-label="Move down"
-            disabled={index === total - 1}
-            onClick={() => onMove(1)}
-            type="button"
-          >
-            <ArrowDown className="size-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-8 text-destructive hover:text-destructive"
-            aria-label="Remove field"
-            onClick={onRemove}
-            type="button"
-          >
-            <Trash2 className="size-4" />
-          </Button>
-        </div>
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 items-center">
-        <Input
-          value={field.placeholder || ""}
-          onChange={(e) => onChange({ placeholder: e.target.value })}
-          placeholder="Placeholder (optional)"
-        />
-        <label className="flex items-center gap-2 text-xs text-muted-foreground select-none">
-          <Switch
-            checked={field.required}
-            onCheckedChange={(checked) => onChange({ required: checked })}
-          />
-          Required
-        </label>
-      </div>
-    </div>
-  );
-}
+      {/* Main 3-Pane Studio */}
+      <div className="flex flex-1 flex-col lg:flex-row gap-3 min-h-0">
+        {/* LEFT PANE: Elements & Templates */}
+        <div className="w-full lg:w-[276px] shrink-0 rounded-xl border bg-card overflow-hidden flex flex-col max-h-[340px] lg:max-h-none lg:h-full">
+          <div className="shrink-0 grid grid-cols-2 border-b p-1.5 gap-1 bg-muted/30">
+            <button
+              type="button"
+              onClick={() => setLeftTab("elements")}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors whitespace-nowrap",
+                leftTab === "elements"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Layers className="size-3.5" />
+              Elements
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftTab("templates")}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors whitespace-nowrap",
+                leftTab === "templates"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <LayoutTemplate className="size-3.5" />
+              Templates
+            </button>
+          </div>
 
-function ColorInput({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label className="text-[11px] text-muted-foreground">{label}</Label>
-      <div className="flex items-center gap-2">
-        <input
-          type="color"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className="size-9 rounded-md border border-border bg-card cursor-pointer p-0.5"
-          aria-label={`${label} color`}
-        />
-        <Input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className="font-mono text-xs"
-        />
+          <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3 space-y-4">
+            {leftTab === "elements" ? (
+              <>
+                {!hasEmailField && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900 leading-snug">
+                    Forms require an <strong>Email</strong> field (`email` key)
+                    to create contacts on submission.
+                  </div>
+                )}
+
+                {/* Input Field Palette */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Add Input Field
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {ELEMENT_PALETTE.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.type}
+                          type="button"
+                          onClick={() => addFieldOfType(item)}
+                          title={item.hint}
+                          className="flex items-center gap-2 rounded-lg border bg-background px-2.5 py-2 text-left transition-colors hover:border-foreground/50 hover:bg-muted/30"
+                        >
+                          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="text-xs font-medium truncate">
+                            {item.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Sections & Visual Assets */}
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Sections &amp; Assets
+                  </div>
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelected({ kind: "header" });
+                        setInspectorTab("element");
+                        setShowSubmitted(false);
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs transition-colors",
+                        selected?.kind === "header"
+                          ? "border-blue-600 bg-blue-50/40 font-medium text-foreground"
+                          : "bg-background hover:bg-muted/30 text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Sparkles className="size-3.5" />
+                        Logo &amp; Header
+                      </span>
+                      <span className="text-[10px] opacity-75">
+                        {design.logoUrl ? "Logo set" : "Edit"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={focusCoverSection}
+                      className={cn(
+                        "w-full flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs transition-colors",
+                        selected?.kind === "hero"
+                          ? "border-blue-600 bg-blue-50/40 font-medium text-foreground"
+                          : "bg-background hover:bg-muted/30 text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      <span className="flex items-center gap-2">
+                        <ImageIcon className="size-3.5" />
+                        Cover / Banner Image
+                      </span>
+                      <span className="text-[10px] opacity-75">
+                        {design.heroImageUrl ? "Asset" : "Upload"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelected({ kind: "button" });
+                        setInspectorTab("element");
+                        setShowSubmitted(false);
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs transition-colors",
+                        selected?.kind === "button"
+                          ? "border-blue-600 bg-blue-50/40 font-medium text-foreground"
+                          : "bg-background hover:bg-muted/30 text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      <span className="flex items-center gap-2">
+                        <MousePointerClick className="size-3.5" />
+                        Submit Button
+                      </span>
+                      <span className="text-[10px] opacity-75 truncate max-w-[82px]">
+                        {buttonText || "Subscribe"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Current Field Outline */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Field Outline ({fields.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => addFieldOfType(ELEMENT_PALETTE[2])}
+                      className="inline-flex items-center gap-0.5 text-[11px] font-medium text-foreground hover:underline"
+                    >
+                      <Plus className="size-3" /> Quick add
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    {fields.map((f, idx) => {
+                      const active =
+                        selected?.kind === "field" && selected.index === idx;
+                      return (
+                        <button
+                          key={f.id || `${f.name}-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            setSelected({ kind: "field", index: idx });
+                            setInspectorTab("element");
+                            setShowSubmitted(false);
+                          }}
+                          className={cn(
+                            "w-full flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors",
+                            active
+                              ? "border-blue-600 bg-blue-50/40 text-foreground font-medium"
+                              : "bg-background hover:bg-muted/30 text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          <span className="truncate">
+                            {f.label || f.name || "Untitled"}
+                            {f.required ? " *" : ""}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] opacity-70">
+                            {f.type}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            ) : (
+              /* TEMPLATES TAB */
+              <div className="space-y-3">
+                {/* Category Filter Row */}
+                <div className="flex flex-wrap gap-1">
+                  {TEMPLATE_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setTemplateCat(cat)}
+                      className={cn(
+                        "rounded-md border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap",
+                        templateCat === cat
+                          ? "border-foreground bg-foreground text-background"
+                          : "bg-background text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Standard Form Templates */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Standard Templates ({filteredStarters.length})
+                  </div>
+                  {filteredStarters.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => applyStarterTemplate(tpl)}
+                      className="w-full rounded-xl border bg-background p-2.5 text-left transition-colors hover:border-foreground/50 hover:bg-muted/20 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground truncate">
+                          {tpl.name}
+                        </span>
+                        <span className="flex items-center gap-1 shrink-0" aria-hidden>
+                          <span
+                            className="size-2.5 rounded-full border border-border"
+                            style={{ backgroundColor: tpl.design.canvasBg }}
+                          />
+                          <span
+                            className="size-2.5 rounded-full border border-border"
+                            style={{ backgroundColor: tpl.design.cardBg }}
+                          />
+                          <span
+                            className="size-2.5 rounded-full border border-border"
+                            style={{ backgroundColor: tpl.design.accentColor }}
+                          />
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        {tpl.description}
+                      </p>
+                      <div className="flex items-center gap-2 text-[10px] text-muted-foreground tabular-nums">
+                        <span>{tpl.category}</span>
+                        <span aria-hidden>·</span>
+                        <span className="capitalize">{tpl.design.layout}</span>
+                        <span aria-hidden>·</span>
+                        <span>{tpl.fields.length} fields</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                {/* User Saved Templates */}
+                {savedTemplates.length > 0 && (
+                  <div className="space-y-2 border-t pt-3">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Saved Templates ({savedTemplates.length})
+                    </div>
+                    {savedTemplates.map((tpl) => (
+                      <div
+                        key={tpl.id}
+                        className="flex items-start justify-between gap-2 rounded-xl border bg-background p-2.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => applySavedTemplate(tpl)}
+                          className="flex-1 text-left min-w-0 space-y-1"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-foreground truncate">
+                              {tpl.name}
+                            </span>
+                            <span
+                              className="size-2 rounded-full shrink-0"
+                              style={{ backgroundColor: tpl.design.accentColor }}
+                            />
+                          </div>
+                          <div className="text-[10px] text-muted-foreground tabular-nums">
+                            {tpl.fields.length} fields · {tpl.design.layout}
+                          </div>
+                        </button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => void handleDeleteSavedTemplate(tpl.id)}
+                          className="h-6 w-6 text-muted-foreground hover:text-destructive shrink-0"
+                          title="Delete saved template"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* CENTER PANE: Interactive Form Canvas */}
+        <div
+          onClick={() => handleCanvasSelect({ kind: "theme" })}
+          style={{ backgroundColor: design.canvasBg }}
+          className="flex-1 min-h-[420px] rounded-xl border overflow-y-auto scroll-thin p-6 sm:p-10 flex flex-col items-center justify-center transition-colors"
+        >
+          <div className="w-full max-w-3xl my-auto">
+            <FormPreview
+              fields={fields}
+              buttonText={buttonText}
+              accentColor={design.accentColor}
+              backgroundColor={design.cardBg}
+              textColor={design.textColor}
+              design={design}
+              successMessage={successMessage}
+              submitted={showSubmitted}
+              viewport={viewport}
+              interactive={!showSubmitted}
+              selected={selected}
+              onSelect={handleCanvasSelect}
+              onMoveField={moveField}
+              onDuplicateField={duplicateField}
+              onDeleteField={deleteField}
+            />
+          </div>
+          <p className="mt-5 text-[11px] text-muted-foreground/80 bg-background/80 backdrop-blur-sm border rounded-md px-2.5 py-1">
+            Click any block, image slot, field, or button to customize ·{" "}
+            <span className="font-medium text-foreground">
+              Click backdrop for theme colors
+            </span>
+          </p>
+        </div>
+
+        {/* RIGHT PANE: Element / Theme / Settings Inspector */}
+        <div className="w-full lg:w-[336px] shrink-0 rounded-xl border bg-card overflow-hidden max-h-[420px] lg:max-h-none lg:h-full">
+          <FormInspector
+            activeTab={inspectorTab}
+            onTabChange={setInspectorTab}
+            selected={selected}
+            onSelect={handleCanvasSelect}
+            fields={fields}
+            design={design}
+            buttonText={buttonText}
+            name={name}
+            successMessage={successMessage}
+            redirectUrl={redirectUrl}
+            tagsToAdd={tagsToAdd}
+            linkMode={linkMode}
+            linkedGroup={linkedGroup}
+            linkedWorkflowId={linkedWorkflowId}
+            formId={formId}
+            isNew={isNew}
+            groups={groups}
+            workflows={workflows}
+            onUpdateField={updateField}
+            onUpdateFieldLabel={updateFieldLabel}
+            onDeleteField={deleteField}
+            onUpdateDesign={updateDesign}
+            onApplyPreset={applyThemePreset}
+            onButtonText={setButtonText}
+            onName={setName}
+            onSuccessMessage={setSuccessMessage}
+            onRedirectUrl={setRedirectUrl}
+            onTagsToAdd={setTagsToAdd}
+            onLinkMode={setLinkMode}
+            onLinkedWorkflowId={(id) => setWorkflowOverride(id)}
+            onCloseStudio={onClose}
+          />
+        </div>
       </div>
+
+      {/* Save Template Dialog */}
+      <Dialog open={saveTplOpen} onOpenChange={setSaveTplOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-serif text-lg">
+              Save as reusable form template
+            </DialogTitle>
+            <DialogDescription>
+              Store this field set, visual layout, assets, and color theme so
+              you can reuse it on future forms.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5 py-2">
+            <Label htmlFor="tpl-name">Template name</Label>
+            <Input
+              id="tpl-name"
+              value={tplName}
+              onChange={(e) => setTplName(e.target.value)}
+              placeholder="e.g. Q3 Product Launch Split Card"
+              autoFocus
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSaveTplOpen(false)}
+              disabled={savingTpl}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void handleSaveAsTemplate()}
+              disabled={savingTpl}
+            >
+              {savingTpl && <Loader2 className="size-4 animate-spin" />}
+              Save template
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

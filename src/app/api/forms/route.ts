@@ -1,23 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import {
+  normalizeFormDesign,
+  type FormDesign,
+  type FormField,
+} from "@/lib/form-builder";
 
 export const dynamic = "force-dynamic";
 
-interface FormField {
-  name: string;
-  label: string;
-  type: "text" | "email" | "name" | "phone" | "telegram";
-  required: boolean;
-  placeholder?: string;
-}
-
 const DEFAULT_FIELDS: FormField[] = [
   {
+    id: "f_email",
     name: "email",
     label: "Email",
     type: "email",
     required: true,
     placeholder: "you@example.com",
+    width: "full",
   },
 ];
 
@@ -31,16 +30,22 @@ function parseFields(raw: string): FormField[] {
   return [];
 }
 
+function parseDesignJson(raw?: string | null): Partial<FormDesign> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Partial<FormDesign>;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 /**
  * Link a form to a ContactGroup. The group owns the link via its unique
- * `formId`. Three modes:
- *   - linkGroupId === "" (clear): unlink any currently-linked group.
- *   - linkGroupId === "<id>": link that group (clearing any other group that
- *     may have pointed at this form first, because formId is @unique).
- *   - createGroupForForm === true: create a new group named after the form
- *     and link it.
- *
- * Returns the freshly-linked group {id, name} or null when nothing is linked.
+ * `formId`.
  */
 async function applyGroupLink(
   formId: string,
@@ -51,7 +56,6 @@ async function applyGroupLink(
     typeof opts.linkGroupId === "string" ? opts.linkGroupId.trim() : "";
   const create = opts.createGroupForForm === true;
 
-  // Explicit "clear" intent.
   if (linkGroupIdRaw === "__none__") {
     await db.contactGroup.updateMany({
       where: { formId },
@@ -60,19 +64,16 @@ async function applyGroupLink(
     return null;
   }
 
-  // Pick a target group id (existing or freshly created).
-  let targetGroupId = linkGroupIdRaw;
+  const targetGroupId = linkGroupIdRaw;
   if (create && !targetGroupId) {
     const created = await db.contactGroup.create({
       data: { name: formName || "Form group", formId },
       select: { id: true, name: true },
     });
-    // Already linked via create — no further work needed.
     return { id: created.id, name: created.name };
   }
 
   if (!targetGroupId) {
-    // No instruction to change anything — keep current link as-is.
     const existing = await db.contactGroup.findFirst({
       where: { formId },
       select: { id: true, name: true },
@@ -80,7 +81,6 @@ async function applyGroupLink(
     return existing ? { id: existing.id, name: existing.name } : null;
   }
 
-  // Verify the target group exists.
   const target = await db.contactGroup.findUnique({
     where: { id: targetGroupId },
     select: { id: true, name: true, formId: true },
@@ -88,16 +88,13 @@ async function applyGroupLink(
   if (!target) return null;
 
   if (target.formId === formId) {
-    // Already linked.
     return { id: target.id, name: target.name };
   }
 
-  // Clear any prior group currently linked to this form (formId is @unique).
   await db.contactGroup.updateMany({
     where: { formId },
     data: { formId: null },
   });
-  // And take the slot.
   await db.contactGroup.update({
     where: { id: target.id },
     data: { formId },
@@ -126,6 +123,13 @@ export async function GET() {
       },
     });
 
+    const designKeys = forms.map((f) => `form_design:${f.id}`);
+    const designRows =
+      designKeys.length > 0
+        ? await db.setting.findMany({ where: { key: { in: designKeys } } })
+        : [];
+    const designMap = new Map(designRows.map((r) => [r.key, r.value]));
+
     const items = forms.map((f) => ({
       id: f.id,
       name: f.name,
@@ -135,6 +139,15 @@ export async function GET() {
       accentColor: f.accentColor,
       backgroundColor: f.backgroundColor,
       textColor: f.textColor,
+      design: normalizeFormDesign(
+        parseDesignJson(designMap.get(`form_design:${f.id}`)),
+        {
+          accentColor: f.accentColor,
+          backgroundColor: f.backgroundColor,
+          textColor: f.textColor,
+          name: f.name,
+        }
+      ),
       linkedGroup: f.group
         ? { id: f.group.id, name: f.group.name }
         : null,
@@ -168,6 +181,7 @@ export async function POST(req: NextRequest) {
       accentColor?: string;
       backgroundColor?: string;
       textColor?: string;
+      design?: Partial<FormDesign>;
       linkGroupId?: string | null;
       createGroupForForm?: boolean;
     };
@@ -179,6 +193,19 @@ export async function POST(req: NextRequest) {
 
     const fields =
       Array.isArray(b.fields) && b.fields.length > 0 ? b.fields : DEFAULT_FIELDS;
+
+    const accentColor =
+      typeof b.accentColor === "string"
+        ? b.accentColor
+        : b.design?.accentColor || "#1a1a1a";
+    const backgroundColor =
+      typeof b.backgroundColor === "string"
+        ? b.backgroundColor
+        : b.design?.cardBg || "#ffffff";
+    const textColor =
+      typeof b.textColor === "string"
+        ? b.textColor
+        : b.design?.textColor || "#1a1a1a";
 
     const created = await db.form.create({
       data: {
@@ -197,13 +224,29 @@ export async function POST(req: NextRequest) {
             ? b.redirectUrl.trim()
             : null,
         tagsToAdd: typeof b.tagsToAdd === "string" ? b.tagsToAdd : "",
-        accentColor: typeof b.accentColor === "string" ? b.accentColor : "#1a1a1a",
-        backgroundColor:
-          typeof b.backgroundColor === "string" ? b.backgroundColor : "#ffffff",
-        textColor: typeof b.textColor === "string" ? b.textColor : "#1a1a1a",
+        accentColor,
+        backgroundColor,
+        textColor,
       },
       include: { _count: { select: { submissions: true } } },
     });
+
+    const normalizedDesign = normalizeFormDesign(b.design, {
+      accentColor: created.accentColor,
+      backgroundColor: created.backgroundColor,
+      textColor: created.textColor,
+      name: created.name,
+    });
+    await db.setting
+      .upsert({
+        where: { key: `form_design:${created.id}` },
+        create: {
+          key: `form_design:${created.id}`,
+          value: JSON.stringify(normalizedDesign),
+        },
+        update: { value: JSON.stringify(normalizedDesign) },
+      })
+      .catch(() => null);
 
     // Resolve the group link instruction (after the form exists).
     const linked = await applyGroupLink(
@@ -225,6 +268,7 @@ export async function POST(req: NextRequest) {
         accentColor: created.accentColor,
         backgroundColor: created.backgroundColor,
         textColor: created.textColor,
+        design: normalizedDesign,
         linkedGroup: finalLinked,
         createdAt: created.createdAt,
         updatedAt: created.updatedAt,

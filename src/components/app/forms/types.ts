@@ -1,23 +1,12 @@
-export type FieldType = "text" | "email" | "name" | "phone" | "telegram";
+import {
+  DEFAULT_FORM_DESIGN,
+  FIELD_TYPE_LABELS,
+  type FieldType,
+  type FormDesign,
+  type FormField,
+} from "@/lib/form-builder";
 
-/**
- * A short human-readable label for a field type, used in selects and labels.
- */
-export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
-  text: "Text",
-  email: "Email",
-  name: "Name",
-  phone: "Phone",
-  telegram: "Telegram",
-};
-
-export interface FormField {
-  name: string;
-  label: string;
-  type: FieldType;
-  required: boolean;
-  placeholder?: string;
-}
+export { FIELD_TYPE_LABELS, type FieldType, type FormDesign, type FormField };
 
 /** Minimal group reference returned alongside a form that feeds a group. */
 export interface LinkedGroup {
@@ -34,6 +23,7 @@ export interface FormSummary {
   accentColor: string;
   backgroundColor: string;
   textColor: string;
+  design?: FormDesign | null;
   linkedGroup: LinkedGroup | null;
   createdAt: string;
   submissionCount: number;
@@ -50,6 +40,7 @@ export interface FormFull {
   accentColor: string;
   backgroundColor: string;
   textColor: string;
+  design?: FormDesign | null;
   linkedGroup: LinkedGroup | null;
   createdAt: string;
   updatedAt: string;
@@ -84,23 +75,29 @@ export function suggestName(label: string): string {
 
 export const DEFAULT_FIELDS: FormField[] = [
   {
+    id: "f_email",
     name: "email",
     label: "Email",
     type: "email",
     required: true,
     placeholder: "you@example.com",
+    width: "full",
   },
 ];
 
-export const NEW_FORM_DEFAULTS: Omit<FormFull, "id" | "createdAt" | "updatedAt" | "submissionCount"> = {
+export const NEW_FORM_DEFAULTS: Omit<
+  FormFull,
+  "id" | "createdAt" | "updatedAt" | "submissionCount"
+> = {
   name: "",
   fields: DEFAULT_FIELDS,
   buttonText: "Subscribe",
   successMessage: "Thanks for subscribing!",
   redirectUrl: null,
   tagsToAdd: "",
-  accentColor: "#1a1a1a",
-  backgroundColor: "#ffffff",
-  textColor: "#1a1a1a",
+  accentColor: DEFAULT_FORM_DESIGN.accentColor,
+  backgroundColor: DEFAULT_FORM_DESIGN.cardBg,
+  textColor: DEFAULT_FORM_DESIGN.textColor,
+  design: DEFAULT_FORM_DESIGN,
   linkedGroup: null,
 };
