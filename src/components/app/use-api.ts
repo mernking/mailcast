@@ -61,23 +61,20 @@ interface UseFetchResult<T> {
  * navigating away or refetching mid-flight cancels stale requests.
  */
 export function useFetch<T>(url: string | null): UseFetchResult<T> {
-  const [data, setData] = useState<T | undefined>(undefined);
-  const [loading, setLoading] = useState<boolean>(!!url);
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [result, setResult] = useState<{
+    url: string;
+    key: string;
+    data: T | undefined;
+    error: string | undefined;
+  } | null>(null);
   const [tick, setTick] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
 
   const refetch = useCallback(() => setTick((t) => t + 1), []);
+  const requestKey = url ? `${tick}:${url}` : null;
 
   useEffect(() => {
-    if (!url) {
-      setData(undefined);
-      setLoading(false);
-      setError(undefined);
-      return;
-    }
-    setLoading(true);
-    setError(undefined);
+    if (!url || !requestKey) return;
 
     abortRef.current?.abort();
     const ctrl = new AbortController();
@@ -108,21 +105,34 @@ export function useFetch<T>(url: string | null): UseFetchResult<T> {
             `Request failed (${res.status})`;
           throw new Error(msg);
         }
-        setData(json as T);
-        setError(undefined);
+        setResult({ url, key: requestKey, data: json as T, error: undefined });
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
         const msg = err instanceof Error ? err.message : "Network error";
-        setError(msg);
-      } finally {
-        setLoading(false);
+        setResult((prev) => ({
+          url,
+          key: requestKey,
+          data: prev?.url === url ? prev.data : undefined,
+          error: msg,
+        }));
       }
     })();
 
     return () => ctrl.abort();
-  }, [url, tick]);
+  }, [url, requestKey]);
 
-  return { data, loading, error, refetch };
+  if (!url || !requestKey) {
+    return { data: undefined, loading: false, error: undefined, refetch };
+  }
+
+  const isCurrent = result?.key === requestKey;
+  const sameUrlData = result?.url === url ? result.data : undefined;
+  return {
+    data: isCurrent ? result.data : sameUrlData,
+    loading: !isCurrent,
+    error: isCurrent ? result.error : undefined,
+    refetch,
+  };
 }
 
 /**

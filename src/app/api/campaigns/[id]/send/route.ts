@@ -3,6 +3,11 @@ import { db } from "@/lib/db";
 import { sendCampaignEmail } from "@/lib/gmail";
 import { countRecipientStatuses } from "@/lib/send-result";
 import { getPublicBaseUrl } from "@/lib/public-url";
+import { slugify } from "@/lib/blog-render";
+import {
+  buildUnsubscribeUrl,
+  signUnsubscribeToken,
+} from "@/lib/unsubscribe-token";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -55,6 +60,24 @@ export async function POST(
     );
   }
 
+  let publishToBlog = false;
+  let blogExcerptInput: string | undefined;
+  try {
+    const raw = await req.text();
+    if (raw.trim()) {
+      const body = JSON.parse(raw) as {
+        publishToBlog?: boolean;
+        blogExcerpt?: string;
+      };
+      publishToBlog = body?.publishToBlog === true;
+      if (typeof body?.blogExcerpt === "string") {
+        blogExcerptInput = body.blogExcerpt.trim();
+      }
+    }
+  } catch {
+    /* empty or non-json body allowed */
+  }
+
   try {
     // Count active recipients. If the campaign targets a group, restrict to
     // contacts assigned to that group; otherwise all active contacts.
@@ -68,10 +91,39 @@ export async function POST(
 
     const totalRecip = activeContacts.length;
 
-    // Mark as sending + set total.
+    // Publish to public blog immediately when sending starts if requested or already flagged.
+    let nextSlug = campaign.slug;
+    if (publishToBlog && !nextSlug) {
+      const base = slugify(campaign.title);
+      nextSlug = base;
+      let suffix = 2;
+      while (
+        await db.campaign.findFirst({
+          where: { slug: nextSlug, id: { not: id } },
+          select: { id: true },
+        })
+      ) {
+        nextSlug = `${base}-${suffix++}`;
+      }
+    }
+
+    // Mark as sending + set total (and publish if requested).
     await db.campaign.update({
       where: { id },
-      data: { status: "sending", totalRecip },
+      data: {
+        status: "sending",
+        totalRecip,
+        ...(publishToBlog
+          ? {
+              published: true,
+              publishedAt: campaign.publishedAt ?? new Date(),
+              slug: nextSlug,
+              ...(blogExcerptInput !== undefined
+                ? { blogExcerpt: blogExcerptInput || null }
+                : {}),
+            }
+          : {}),
+      },
     });
 
     // Insert pending recipient rows for contacts that don't already have a row.
@@ -115,7 +167,7 @@ export async function POST(
     // Retry both never-sent and previously failed recipients.
     const pending = await db.campaignRecipient.findMany({
       where: { campaignId: id, status: { in: ["pending", "failed"] } },
-      include: { contact: { select: { email: true, name: true } } },
+      include: { contact: { select: { id: true, email: true, name: true } } },
     });
 
     const sender = {
@@ -126,6 +178,20 @@ export async function POST(
 
     for (const recip of pending) {
       if (!recip.contact) continue;
+      let unsubscribeUrl: string | undefined;
+      if (baseUrl) {
+        try {
+          const token = await signUnsubscribeToken({
+            contactId: recip.contact.id,
+            email: recip.contact.email,
+            campaignId: id,
+          });
+          unsubscribeUrl = buildUnsubscribeUrl(baseUrl, token) || undefined;
+        } catch {
+          unsubscribeUrl = undefined;
+        }
+      }
+
       const result = await sendCampaignEmail({
         context: {
           baseUrl,
@@ -142,6 +208,7 @@ export async function POST(
         contentType: (campaign.contentType as "markdown" | "html") ?? "markdown",
         preheader: campaign.preheader,
         fontFamily: campaign.fontFamily,
+        unsubscribeUrl,
       });
 
       if (result.ok) {

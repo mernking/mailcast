@@ -21,9 +21,16 @@ import {
   Smartphone,
   FlaskConical,
   Inbox,
+  ExternalLink,
+  Plus,
 } from "lucide-react";
+import Link from "next/link";
 
 import { useFetch, apiFetch, fmtDateTime, truncate } from "../use-api";
+import {
+  QuickCreateSenderDialog,
+  QuickCreateGroupDialog,
+} from "../quick-create";
 import { getPersistRequest } from "@/lib/campaign-persist";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +42,7 @@ import {
   SelectGroup,
   SelectItem,
   SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
   SelectContent,
@@ -124,6 +132,7 @@ interface CampaignStats {
   failedCount: number;
   openedCount: number;
   clickedCount: number;
+  unsubscribedCount?: number;
   trackOpens: boolean;
   trackClicks: boolean;
   eventCounts: { open: number; click: number };
@@ -135,6 +144,13 @@ interface CampaignStats {
     status: string;
     error: string | null;
     sentAt: string | null;
+  }>;
+  unsubscribes?: Array<{
+    id: string;
+    email: string;
+    reason: string;
+    comment: string | null;
+    createdAt: string;
   }>;
 }
 
@@ -216,9 +232,13 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
 
   const campaignUrl = isNew ? null : `/api/campaigns/${campaignId}`;
   const { data: campaign, loading, error } = useFetch<CampaignDetail>(campaignUrl);
-  const { data: senders, loading: sendersLoading } = useFetch<Sender[]>("/api/senders");
+  const {
+    data: senders,
+    loading: sendersLoading,
+    refetch: refetchSenders,
+  } = useFetch<Sender[]>("/api/senders");
   const { data: statsOverview } = useFetch<{ activeContacts: number }>("/api/stats");
-  const { data: groupsData } = useFetch<GroupSummary[]>("/api/groups");
+  const { data: groupsData, refetch: refetchGroups } = useFetch<GroupSummary[]>("/api/groups");
 
   if (!isNew && (loading || (!campaign && !error))) {
     return (
@@ -261,6 +281,8 @@ export function CampaignEditor({ campaignId }: { campaignId: string }) {
       sendersLoaded={!sendersLoading}
       activeContacts={statsOverview?.activeContacts ?? 0}
       groups={groupsData || []}
+      onRefreshSenders={refetchSenders}
+      onRefreshGroups={refetchGroups}
     />
   );
 }
@@ -273,6 +295,8 @@ function CampaignEditorInner({
   sendersLoaded,
   activeContacts,
   groups,
+  onRefreshSenders,
+  onRefreshGroups,
 }: {
   campaignId: string;
   isNew: boolean;
@@ -281,6 +305,8 @@ function CampaignEditorInner({
   sendersLoaded: boolean;
   activeContacts: number;
   groups: GroupSummary[];
+  onRefreshSenders: () => void;
+  onRefreshGroups: () => void;
 }) {
   const router = useRouter();
 
@@ -305,8 +331,12 @@ function CampaignEditorInner({
 
   const [setupCollapsed, setSetupCollapsed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingBlog, setSavingBlog] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendDialogOpen, setSendDialogOpen] = useState(false);
+  const [publishOnSend, setPublishOnSend] = useState(campaign?.published ?? false);
+  const [createSenderOpen, setCreateSenderOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [testDialogOpen, setTestDialogOpen] = useState(false);
   const [testEmailTo, setTestEmailTo] = useState("");
   const [sendingTest, setSendingTest] = useState(false);
@@ -437,6 +467,8 @@ function CampaignEditorInner({
     trackOpens,
     trackClicks,
     fontFamily,
+    published,
+    blogExcerpt: blogExcerpt.trim() || null,
   });
 
   const handleSave = async () => {
@@ -501,22 +533,37 @@ function CampaignEditorInner({
         body: JSON.stringify(buildCampaignPayload()),
       });
       const savedId = isNew ? saved.id : campaignId;
-      if (isNew) router.replace(`/dashboard/campaigns/${savedId}`);
 
       const result = await apiFetch<{
         ok: boolean;
         totalRecip: number;
         sentCount: number;
         failedCount: number;
+        published?: boolean;
+        slug?: string | null;
         warning?: string;
-      }>(`/api/campaigns/${savedId}/send`, { method: "POST" });
+      }>(`/api/campaigns/${savedId}/send`, {
+        method: "POST",
+        body: JSON.stringify({
+          publishToBlog: publishOnSend,
+          blogExcerpt: blogExcerpt.trim() || null,
+        }),
+      });
+      if (result.published) {
+        setPublished(true);
+        if (result.slug) setSlug(result.slug);
+      }
       const message = `Broadcast finished: ${result.sentCount} accepted, ${result.failedCount} failed.`;
       if (!result.ok || result.failedCount > 0) {
         toast.error(message, { description: result.warning });
       } else {
         toast.success(message, { description: result.warning });
       }
-      setPublishPrompt(savedId);
+      if (isNew) {
+        router.replace(`/dashboard/campaigns/${savedId}`);
+      } else if (!publishOnSend) {
+        setPublishPrompt(savedId);
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Broadcast failed");
     } finally {
@@ -525,16 +572,23 @@ function CampaignEditorInner({
   };
 
   const setBlogPublication = async (value: boolean, id = campaignId) => {
-    if (!id || id === "new") return;
+    if (!id || id === "new") {
+      setPublished(value);
+      setPublishOnSend(value);
+      return;
+    }
+    setSavingBlog(true);
     try {
       const result = await apiFetch<{
         published: boolean;
         slug: string | null;
+        blogExcerpt?: string | null;
       }>(`/api/campaigns/${id}/publish`, {
         method: "POST",
         body: JSON.stringify({ published: value, excerpt: blogExcerpt }),
       });
       setPublished(result.published);
+      setPublishOnSend(result.published);
       setSlug(result.slug);
       setPublishPrompt(null);
       toast.success(
@@ -542,6 +596,8 @@ function CampaignEditorInner({
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not update publication");
+    } finally {
+      setSavingBlog(false);
     }
   };
 
@@ -673,10 +729,11 @@ function CampaignEditorInner({
           <AlertDescription>
             You need to add a Gmail sender before you can broadcast.{" "}
             <button
+              type="button"
               className="underline font-medium"
-              onClick={() => router.push("/dashboard/senders")}
+              onClick={() => setCreateSenderOpen(true)}
             >
-              Add a sender
+              Add a sender now
             </button>
             .
           </AlertDescription>
@@ -763,12 +820,18 @@ function CampaignEditorInner({
                   </Label>
                   <Select
                     value={senderId}
-                    onValueChange={setSenderId}
-                    disabled={!canEdit || senderList.length === 0}
+                    onValueChange={(v) => {
+                      if (v === "__create_sender__") {
+                        setCreateSenderOpen(true);
+                        return;
+                      }
+                      setSenderId(v);
+                    }}
+                    disabled={!canEdit}
                   >
                     <SelectTrigger id="campaign-sender" className="w-full">
                       <SelectValue
-                        placeholder={senderList.length === 0 ? "No senders added" : "Pick a sender"}
+                        placeholder={senderList.length === 0 ? "No senders added — add one" : "Pick a sender"}
                       />
                     </SelectTrigger>
                     <SelectContent>
@@ -777,6 +840,10 @@ function CampaignEditorInner({
                           {s.fromName} &lt;{s.email}&gt;{!s.verified ? " · Not verified" : ""}
                         </SelectItem>
                       ))}
+                      <SelectSeparator />
+                      <SelectItem value="__create_sender__" className="font-medium text-primary">
+                        + Add new Gmail sender…
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -788,7 +855,13 @@ function CampaignEditorInner({
                 </Label>
                 <Select
                   value={targetGroupId}
-                  onValueChange={setTargetGroupId}
+                  onValueChange={(v) => {
+                    if (v === "__create_group__") {
+                      setCreateGroupOpen(true);
+                      return;
+                    }
+                    setTargetGroupId(v);
+                  }}
                   disabled={!canEdit}
                 >
                   <SelectTrigger id="campaign-recipients" className="w-full">
@@ -820,6 +893,10 @@ function CampaignEditorInner({
                         ))}
                       </SelectGroup>
                     )}
+                    <SelectSeparator />
+                    <SelectItem value="__create_group__" className="font-medium text-primary">
+                      + Create new group…
+                    </SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -947,32 +1024,53 @@ function CampaignEditorInner({
                     <label className="flex items-center gap-2 text-xs font-medium text-foreground">
                       <Switch
                         checked={published}
+                        disabled={savingBlog}
                         onCheckedChange={(v) => void setBlogPublication(v)}
-                        disabled={!canEdit || isNew}
                         aria-label="Publish to blog"
                       />
                       Publish to public blog
                     </label>
-                    {isNew && (
+                    {published && slug ? (
+                      <Link
+                        href={`/blog/${slug}`}
+                        target="_blank"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-foreground hover:underline"
+                      >
+                        View post <ExternalLink className="size-3" />
+                      </Link>
+                    ) : isNew && published ? (
                       <span className="text-[11px] text-muted-foreground">
-                        Save draft first
+                        Publishes on save / send
                       </span>
-                    )}
+                    ) : null}
                   </div>
-                  {published && slug && (
-                    <p className="text-[11px] text-muted-foreground">
-                      Live at <span className="font-mono">/blog/{slug}</span>
-                    </p>
-                  )}
                   {published && (
-                    <Textarea
-                      id="blog-excerpt"
-                      value={blogExcerpt}
-                      onChange={(e) => setBlogExcerpt(e.target.value)}
-                      placeholder="Short summary shown on /blog"
-                      className="min-h-[60px] text-xs"
-                      disabled={!canEdit}
-                    />
+                    <div className="flex flex-col gap-2">
+                      <Textarea
+                        id="blog-excerpt"
+                        value={blogExcerpt}
+                        onChange={(e) => setBlogExcerpt(e.target.value)}
+                        placeholder="Short summary shown on /blog"
+                        className="min-h-[60px] text-xs"
+                      />
+                      {!isNew && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-muted-foreground truncate">
+                            {slug ? `/blog/${slug}` : "Live on /blog"}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2.5 text-xs shrink-0"
+                            disabled={savingBlog}
+                            onClick={() => void setBlogPublication(true)}
+                          >
+                            {savingBlog ? <Loader2 className="size-3 animate-spin" /> : "Save excerpt"}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -1146,6 +1244,21 @@ function CampaignEditorInner({
                 : "This will send the email from your Gmail account to every active contact. This action cannot be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <label className="flex items-start justify-between gap-3 rounded-xl border bg-muted/30 p-3 text-xs cursor-pointer">
+            <div className="flex flex-col gap-0.5">
+              <span className="font-medium text-foreground">
+                Also publish this newsletter to /blog
+              </span>
+              <span className="text-muted-foreground">
+                Make this issue readable on your public blog as soon as sending starts.
+              </span>
+            </div>
+            <Switch
+              checked={publishOnSend}
+              onCheckedChange={setPublishOnSend}
+              aria-label="Also publish to public blog"
+            />
+          </label>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={sending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
@@ -1232,6 +1345,24 @@ function CampaignEditorInner({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <QuickCreateSenderDialog
+        open={createSenderOpen}
+        onOpenChange={setCreateSenderOpen}
+        onCreated={(created) => {
+          onRefreshSenders();
+          setSenderId(created.id);
+        }}
+      />
+
+      <QuickCreateGroupDialog
+        open={createGroupOpen}
+        onOpenChange={setCreateGroupOpen}
+        onCreated={(created) => {
+          onRefreshGroups();
+          setTargetGroupId(created.id);
+        }}
+      />
     </div>
   );
 }
@@ -1355,16 +1486,55 @@ function StatsPanel({
 
       <Progress value={percent} />
 
-      <div className="grid grid-cols-3 sm:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <StatTile label="Sent" value={stats.sentCount} tone="success" />
         <StatTile label="Failed" value={stats.failedCount} tone="danger" />
         <StatTile label="Pending" value={stats.pendingCount} tone="neutral" />
         <StatTile label="Opened" value={stats.openedCount} tone="neutral" />
         <StatTile label="Clicked" value={stats.clickedCount} tone="neutral" />
+        <StatTile label="Unsubscribed" value={stats.unsubscribedCount ?? 0} tone="neutral" />
       </div>
       <p className="text-[11px] text-muted-foreground">
         Opens can be inflated by privacy proxies; clicks are the reliable signal.
       </p>
+
+      {stats.unsubscribes && stats.unsubscribes.length > 0 && (
+        <div className="mt-2">
+          <h4 className="text-sm font-medium text-foreground mb-2">
+            Unsubscribes &amp; reasons
+          </h4>
+          <div className="max-h-56 overflow-y-auto scroll-thin border rounded-lg">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="pl-3">Email</TableHead>
+                  <TableHead>Reason</TableHead>
+                  <TableHead>Feedback</TableHead>
+                  <TableHead className="pr-3 text-right">Date</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {stats.unsubscribes.map((u) => (
+                  <TableRow key={u.id}>
+                    <TableCell className="pl-3 font-medium max-w-[200px] truncate">
+                      {truncate(u.email, 36)}
+                    </TableCell>
+                    <TableCell className="text-xs text-foreground">
+                      {u.reason}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground max-w-[240px] truncate">
+                      {u.comment || "—"}
+                    </TableCell>
+                    <TableCell className="pr-3 text-right text-xs text-muted-foreground tabular-nums">
+                      {fmtDateTime(u.createdAt)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      )}
 
       {stats.recent.length > 0 && (
         <div className="mt-2">

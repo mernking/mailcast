@@ -26,6 +26,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -35,6 +36,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { CRON_PRESETS, describeCron, isValidCron, nextCronRun } from "@/lib/cron";
 import { cn } from "@/lib/utils";
 import { apiFetch } from "../use-api";
+import {
+  QuickCreateCampaignDialog,
+  QuickCreateFormDialog,
+  QuickCreateGroupDialog,
+  type QuickSender,
+} from "../quick-create";
 import {
   NODE_META,
   TRIGGER_OPTIONS,
@@ -78,6 +85,8 @@ interface PropertyPanelProps {
   forms: Option[];
   groups: Option[];
   campaigns: CampaignOption[];
+  senders?: QuickSender[];
+  defaultSenderId?: string;
   telegramStatus?: TelegramStatusInfo | null;
   updateNodeData: (id: string, partial: Record<string, unknown>) => void;
   onDeleteNode: (id: string) => void;
@@ -88,6 +97,9 @@ interface PropertyPanelProps {
     sourceHandle?: string
   ) => void;
   onDisconnectEdge: (edgeId: string) => void;
+  onRefreshForms?: () => void;
+  onRefreshGroups?: () => void;
+  onRefreshCampaigns?: () => void;
   hasTrigger: boolean;
 }
 
@@ -98,12 +110,17 @@ export function PropertyPanel({
   forms,
   groups,
   campaigns,
+  senders,
+  defaultSenderId,
   telegramStatus,
   updateNodeData,
   onDeleteNode,
   onAddNode,
   onConnectNodes,
   onDisconnectEdge,
+  onRefreshForms,
+  onRefreshGroups,
+  onRefreshCampaigns,
   hasTrigger,
 }: PropertyPanelProps) {
   if (!selectedNode) {
@@ -124,11 +141,16 @@ export function PropertyPanel({
       forms={forms}
       groups={groups}
       campaigns={campaigns}
+      senders={senders}
+      defaultSenderId={defaultSenderId}
       telegramStatus={telegramStatus}
       updateNodeData={updateNodeData}
       onDeleteNode={onDeleteNode}
       onConnectNodes={onConnectNodes}
       onDisconnectEdge={onDisconnectEdge}
+      onRefreshForms={onRefreshForms}
+      onRefreshGroups={onRefreshGroups}
+      onRefreshCampaigns={onRefreshCampaigns}
     />
   );
 }
@@ -230,11 +252,16 @@ function NodeEditor({
   forms,
   groups,
   campaigns,
+  senders,
+  defaultSenderId,
   telegramStatus,
   updateNodeData,
   onDeleteNode,
   onConnectNodes,
   onDisconnectEdge,
+  onRefreshForms,
+  onRefreshGroups,
+  onRefreshCampaigns,
 }: {
   node: FlowNode;
   nodes: FlowNode[];
@@ -242,6 +269,8 @@ function NodeEditor({
   forms: Option[];
   groups: Option[];
   campaigns: CampaignOption[];
+  senders?: QuickSender[];
+  defaultSenderId?: string;
   telegramStatus?: TelegramStatusInfo | null;
   updateNodeData: (id: string, partial: Record<string, unknown>) => void;
   onDeleteNode: (id: string) => void;
@@ -251,6 +280,9 @@ function NodeEditor({
     sourceHandle?: string
   ) => void;
   onDisconnectEdge: (edgeId: string) => void;
+  onRefreshForms?: () => void;
+  onRefreshGroups?: () => void;
+  onRefreshCampaigns?: () => void;
 }) {
   const meta = NODE_META[node.type] || NODE_META.sendEmail;
   const Icon = meta.icon;
@@ -289,11 +321,20 @@ function NodeEditor({
               forms={forms}
               groups={groups}
               telegramStatus={telegramStatus}
+              onRefreshForms={onRefreshForms}
+              onRefreshGroups={onRefreshGroups}
             />
           )}
           {node.type === "cron" && <CronEditor data={data} set={set} />}
           {node.type === "sendEmail" && (
-            <SendEmailEditor data={data} set={set} campaigns={campaigns} />
+            <SendEmailEditor
+              data={data}
+              set={set}
+              campaigns={campaigns}
+              senders={senders}
+              defaultSenderId={defaultSenderId}
+              onRefreshCampaigns={onRefreshCampaigns}
+            />
           )}
           {node.type === "sendTelegram" && (
             <SendTelegramEditor
@@ -310,7 +351,12 @@ function NodeEditor({
             <TagEditor data={data} set={set} />
           )}
           {(node.type === "addToGroup" || node.type === "removeFromGroup") && (
-            <GroupEditor data={data} set={set} groups={groups} />
+            <GroupEditor
+              data={data}
+              set={set}
+              groups={groups}
+              onRefreshGroups={onRefreshGroups}
+            />
           )}
           {node.type === "condition" && (
             <ConditionEditor
@@ -318,6 +364,8 @@ function NodeEditor({
               set={set}
               forms={forms}
               groups={groups}
+              onRefreshForms={onRefreshForms}
+              onRefreshGroups={onRefreshGroups}
             />
           )}
 
@@ -503,16 +551,22 @@ function TriggerEditor({
   forms,
   groups,
   telegramStatus,
+  onRefreshForms,
+  onRefreshGroups,
 }: {
   data: TriggerData;
   set: (p: Record<string, unknown>) => void;
   forms: Option[];
   groups: Option[];
   telegramStatus?: TelegramStatusInfo | null;
+  onRefreshForms?: () => void;
+  onRefreshGroups?: () => void;
 }) {
   const triggerType = data.triggerType || "manual";
   const config = data.config || {};
   const meta = TRIGGER_META[triggerType];
+  const [createFormOpen, setCreateFormOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
 
   const setTriggerType = (tt: WorkflowTrigger) => {
     set({
@@ -556,27 +610,31 @@ function TriggerEditor({
         >
           <Select
             value={config.formId || ""}
-            onValueChange={(v) => setConfig({ formId: v })}
+            onValueChange={(v) => {
+              if (v === "__create_form__") {
+                setCreateFormOpen(true);
+                return;
+              }
+              setConfig({ formId: v });
+            }}
           >
             <SelectTrigger className="w-full">
               <SelectValue
                 placeholder={
-                  forms.length === 0 ? "No forms available" : "Pick a form"
+                  forms.length === 0 ? "No forms — create one" : "Pick a form"
                 }
               />
             </SelectTrigger>
             <SelectContent>
-              {forms.length === 0 ? (
-                <SelectItem value="_none" disabled>
-                  No forms yet
+              {forms.map((f) => (
+                <SelectItem key={f.id} value={f.id}>
+                  {f.name}
                 </SelectItem>
-              ) : (
-                forms.map((f) => (
-                  <SelectItem key={f.id} value={f.id}>
-                    {f.name}
-                  </SelectItem>
-                ))
-              )}
+              ))}
+              <SelectSeparator />
+              <SelectItem value="__create_form__" className="font-medium text-primary">
+                + Create new form…
+              </SelectItem>
             </SelectContent>
           </Select>
         </Field>
@@ -602,27 +660,31 @@ function TriggerEditor({
         >
           <Select
             value={config.groupId || ""}
-            onValueChange={(v) => setConfig({ groupId: v })}
+            onValueChange={(v) => {
+              if (v === "__create_group__") {
+                setCreateGroupOpen(true);
+                return;
+              }
+              setConfig({ groupId: v });
+            }}
           >
             <SelectTrigger className="w-full">
               <SelectValue
                 placeholder={
-                  groups.length === 0 ? "No groups available" : "Pick a group"
+                  groups.length === 0 ? "No groups — create one" : "Pick a group"
                 }
               />
             </SelectTrigger>
             <SelectContent>
-              {groups.length === 0 ? (
-                <SelectItem value="_none" disabled>
-                  No groups yet
+              {groups.map((g) => (
+                <SelectItem key={g.id} value={g.id}>
+                  {g.name}
                 </SelectItem>
-              ) : (
-                groups.map((g) => (
-                  <SelectItem key={g.id} value={g.id}>
-                    {g.name}
-                  </SelectItem>
-                ))
-              )}
+              ))}
+              <SelectSeparator />
+              <SelectItem value="__create_group__" className="font-medium text-primary">
+                + Create new group…
+              </SelectItem>
             </SelectContent>
           </Select>
         </Field>
@@ -691,7 +753,13 @@ function TriggerEditor({
           {config.audience === "group" && (
             <Select
               value={config.groupId || ""}
-              onValueChange={(v) => setConfig({ groupId: v })}
+              onValueChange={(v) => {
+                if (v === "__create_group__") {
+                  setCreateGroupOpen(true);
+                  return;
+                }
+                setConfig({ groupId: v });
+              }}
             >
               <SelectTrigger className="w-full h-8 text-xs">
                 <SelectValue placeholder="Pick target group" />
@@ -702,6 +770,10 @@ function TriggerEditor({
                     {g.name}
                   </SelectItem>
                 ))}
+                <SelectSeparator />
+                <SelectItem value="__create_group__" className="font-medium text-primary">
+                  + Create new group…
+                </SelectItem>
               </SelectContent>
             </Select>
           )}
@@ -725,6 +797,24 @@ function TriggerEditor({
         Entry trigger — contacts enter the workflow whenever this event or
         schedule fires.
       </Note>
+
+      <QuickCreateFormDialog
+        open={createFormOpen}
+        onOpenChange={setCreateFormOpen}
+        onCreated={(f) => {
+          onRefreshForms?.();
+          setConfig({ formId: f.id });
+        }}
+      />
+
+      <QuickCreateGroupDialog
+        open={createGroupOpen}
+        onOpenChange={setCreateGroupOpen}
+        onCreated={(g) => {
+          onRefreshGroups?.();
+          setConfig({ groupId: g.id });
+        }}
+      />
     </>
   );
 }
@@ -798,16 +888,23 @@ function SendEmailEditor({
   data,
   set,
   campaigns,
+  senders,
+  defaultSenderId,
+  onRefreshCampaigns,
 }: {
   data: Record<string, unknown>;
   set: (p: Record<string, unknown>) => void;
   campaigns: CampaignOption[];
+  senders?: QuickSender[];
+  defaultSenderId?: string;
+  onRefreshCampaigns?: () => void;
 }) {
   const campaignId = (data.campaignId as string) || "";
   const [mode, setMode] = useState<"custom" | "campaign">(
     campaignId ? "campaign" : "custom"
   );
   const [loadingCampaign, setLoadingCampaign] = useState(false);
+  const [createCampaignOpen, setCreateCampaignOpen] = useState(false);
 
   const subject = (data.subject as string) || "";
   const content = (data.content as string) || "";
@@ -912,28 +1009,35 @@ function SendEmailEditor({
             label="Select draft or sent campaign"
             hint="Any draft or previously sent newsletter can be reused inside this automation step."
           >
-            <Select value={campaignId} onValueChange={attachCampaign}>
+            <Select
+              value={campaignId}
+              onValueChange={(v) => {
+                if (v === "__create_campaign__") {
+                  setCreateCampaignOpen(true);
+                  return;
+                }
+                void attachCampaign(v);
+              }}
+            >
               <SelectTrigger className="w-full">
                 <SelectValue
                   placeholder={
                     campaigns.length === 0
-                      ? "No campaigns found"
+                      ? "No campaigns — create one"
                       : "Pick a campaign"
                   }
                 />
               </SelectTrigger>
               <SelectContent>
-                {campaigns.length === 0 ? (
-                  <SelectItem value="_none" disabled>
-                    Create a campaign in Campaigns first
+                {campaigns.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    [{c.status}] {c.title}
                   </SelectItem>
-                ) : (
-                  campaigns.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      [{c.status}] {c.title}
-                    </SelectItem>
-                  ))
-                )}
+                ))}
+                <SelectSeparator />
+                <SelectItem value="__create_campaign__" className="font-medium text-primary">
+                  + Create new campaign…
+                </SelectItem>
               </SelectContent>
             </Select>
           </Field>
@@ -1022,6 +1126,17 @@ function SendEmailEditor({
           </Field>
         </>
       )}
+
+      <QuickCreateCampaignDialog
+        open={createCampaignOpen}
+        onOpenChange={setCreateCampaignOpen}
+        defaultSenderId={defaultSenderId}
+        senders={senders}
+        onCreated={(created) => {
+          onRefreshCampaigns?.();
+          void attachCampaign(created.id);
+        }}
+      />
     </>
   );
 }
@@ -1253,40 +1368,62 @@ function GroupEditor({
   data,
   set,
   groups,
+  onRefreshGroups,
 }: {
   data: Record<string, unknown>;
   set: (p: Record<string, unknown>) => void;
   groups: Option[];
+  onRefreshGroups?: () => void;
 }) {
   const groupId = (data.groupId as string) || "";
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+
   return (
-    <Field
-      label="Group"
-      hint="The contact is added to / removed from this group."
-    >
-      <Select value={groupId} onValueChange={(v) => set({ groupId: v })}>
-        <SelectTrigger className="w-full">
-          <SelectValue
-            placeholder={
-              groups.length === 0 ? "No groups available" : "Pick a group"
+    <>
+      <Field
+        label="Group"
+        hint="The contact is added to / removed from this group."
+      >
+        <Select
+          value={groupId}
+          onValueChange={(v) => {
+            if (v === "__create_group__") {
+              setCreateGroupOpen(true);
+              return;
             }
-          />
-        </SelectTrigger>
-        <SelectContent>
-          {groups.length === 0 ? (
-            <SelectItem value="_none" disabled>
-              No groups yet
-            </SelectItem>
-          ) : (
-            groups.map((g) => (
+            set({ groupId: v });
+          }}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue
+              placeholder={
+                groups.length === 0 ? "No groups — create one" : "Pick a group"
+              }
+            />
+          </SelectTrigger>
+          <SelectContent>
+            {groups.map((g) => (
               <SelectItem key={g.id} value={g.id}>
                 {g.name}
               </SelectItem>
-            ))
-          )}
-        </SelectContent>
-      </Select>
-    </Field>
+            ))}
+            <SelectSeparator />
+            <SelectItem value="__create_group__" className="font-medium text-primary">
+              + Create new group…
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </Field>
+
+      <QuickCreateGroupDialog
+        open={createGroupOpen}
+        onOpenChange={setCreateGroupOpen}
+        onCreated={(g) => {
+          onRefreshGroups?.();
+          set({ groupId: g.id });
+        }}
+      />
+    </>
   );
 }
 
@@ -1306,16 +1443,22 @@ function ConditionEditor({
   set,
   forms,
   groups,
+  onRefreshForms,
+  onRefreshGroups,
 }: {
   data: Record<string, unknown>;
   set: (p: Record<string, unknown>) => void;
   forms: Option[];
   groups: Option[];
+  onRefreshForms?: () => void;
+  onRefreshGroups?: () => void;
 }) {
   const conditions = Array.isArray(data.conditions)
     ? (data.conditions as ConditionItem[])
     : [];
   const logic = (data.logic as ConditionLogic) || "and";
+  const [createGroupIdx, setCreateGroupIdx] = useState<number | null>(null);
+  const [createFormIdx, setCreateFormIdx] = useState<number | null>(null);
 
   const setConditions = (next: ConditionItem[]) => set({ conditions: next });
   const addCondition = () =>
@@ -1421,7 +1564,13 @@ function ConditionEditor({
                 {opt.needsValue && c.field === "group" && (
                   <Select
                     value={c.value}
-                    onValueChange={(v) => updateCondition(i, { value: v })}
+                    onValueChange={(v) => {
+                      if (v === "__create_group__") {
+                        setCreateGroupIdx(i);
+                        return;
+                      }
+                      updateCondition(i, { value: v });
+                    }}
                   >
                     <SelectTrigger className="h-8 w-full" size="sm">
                       <SelectValue placeholder="Pick a group" />
@@ -1432,13 +1581,23 @@ function ConditionEditor({
                           {g.name}
                         </SelectItem>
                       ))}
+                      <SelectSeparator />
+                      <SelectItem value="__create_group__" className="font-medium text-primary">
+                        + Create new group…
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 )}
                 {opt.needsValue && c.field === "form" && (
                   <Select
                     value={c.value}
-                    onValueChange={(v) => updateCondition(i, { value: v })}
+                    onValueChange={(v) => {
+                      if (v === "__create_form__") {
+                        setCreateFormIdx(i);
+                        return;
+                      }
+                      updateCondition(i, { value: v });
+                    }}
                   >
                     <SelectTrigger className="h-8 w-full" size="sm">
                       <SelectValue placeholder="Pick a form" />
@@ -1449,6 +1608,10 @@ function ConditionEditor({
                           {f.name}
                         </SelectItem>
                       ))}
+                      <SelectSeparator />
+                      <SelectItem value="__create_form__" className="font-medium text-primary">
+                        + Create new form…
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 )}
@@ -1465,6 +1628,30 @@ function ConditionEditor({
           connect each branch.
         </p>
       </div>
+
+      <QuickCreateGroupDialog
+        open={createGroupIdx !== null}
+        onOpenChange={(o) => !o && setCreateGroupIdx(null)}
+        onCreated={(g) => {
+          onRefreshGroups?.();
+          if (createGroupIdx !== null) {
+            updateCondition(createGroupIdx, { value: g.id });
+          }
+          setCreateGroupIdx(null);
+        }}
+      />
+
+      <QuickCreateFormDialog
+        open={createFormIdx !== null}
+        onOpenChange={(o) => !o && setCreateFormIdx(null)}
+        onCreated={(f) => {
+          onRefreshForms?.();
+          if (createFormIdx !== null) {
+            updateCondition(createFormIdx, { value: f.id });
+          }
+          setCreateFormIdx(null);
+        }}
+      />
     </>
   );
 }

@@ -20,21 +20,24 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get("q") || "").trim();
+    const status = (searchParams.get("status") || "all").trim().toLowerCase();
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
     const limit = Math.min(
       500,
       Math.max(1, parseInt(searchParams.get("limit") || "50", 10) || 50)
     );
 
-    const where = q
-      ? {
-          OR: [
-            { email: { contains: q } },
-            { name: { contains: q } },
-            { tags: { contains: q } },
-          ],
-        }
-      : {};
+    const where: Record<string, unknown> = {};
+    if (status === "active") where.active = true;
+    else if (status === "unsubscribed") where.active = false;
+    if (q) {
+      where.OR = [
+        { email: { contains: q } },
+        { name: { contains: q } },
+        { tags: { contains: q } },
+        { unsubscribeReason: { contains: q } },
+      ];
+    }
 
     const [total, items] = await Promise.all([
       db.contact.count({ where }),
@@ -50,6 +53,8 @@ export async function GET(req: NextRequest) {
           tags: true,
           source: true,
           active: true,
+          unsubscribedAt: true,
+          unsubscribeReason: true,
           telegram: true,
           createdAt: true,
         },
@@ -112,6 +117,8 @@ export async function POST(req: NextRequest) {
           name: cleanName ?? existing.name,
           tags: cleanTags,
           active: true,
+          unsubscribedAt: null,
+          unsubscribeReason: null,
         },
       });
     } else {

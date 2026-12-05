@@ -1,10 +1,18 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useDroppable } from "@dnd-kit/core";
+import {
+  SortableContext,
+  rectSortingStrategy,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import {
   ArrowDown,
   ArrowUp,
   Copy,
+  GripVertical,
   Image as ImageIcon,
   Trash2,
 } from "lucide-react";
@@ -486,7 +494,20 @@ export function FormPreview({
         )}
 
         {/* Fields */}
-        {inputs.length === 0 ? (
+        {interactive ? (
+          <InteractiveFieldsArea
+            inputs={inputs}
+            design={d}
+            inputStyle={inputStyle}
+            compact={compact}
+            isMobile={isMobile}
+            isSelected={isSelected}
+            onSelect={onSelect}
+            onMoveField={onMoveField}
+            onDuplicateField={onDuplicateField}
+            onDeleteField={onDeleteField}
+          />
+        ) : inputs.length === 0 ? (
           <div
             style={{
               fontSize: "13px",
@@ -507,204 +528,16 @@ export function FormPreview({
               gap: compact ? "8px" : "12px",
             }}
           >
-            {inputs.map((f, idx) => {
-              const spanStyle: React.CSSProperties =
-                !isMobile && f.width === "half"
-                  ? { flex: "1 1 calc(50% - 6px)", minWidth: "150px" }
-                  : { flex: "1 1 100%" };
-              const active = isSelected("field", idx);
-
-              return (
-                <div
-                  key={f.id || `${f.name}-${idx}`}
-                  onClick={(e) => {
-                    if (!interactive || !onSelect) return;
-                    e.stopPropagation();
-                    onSelect({ kind: "field", index: idx });
-                  }}
-                  style={spanStyle}
-                  className={cn(
-                    "group relative",
-                    interactive && "rounded-lg p-1 -m-1 transition-shadow cursor-pointer",
-                    interactive &&
-                      (active
-                        ? "ring-2 ring-blue-600 bg-blue-500/[0.03]"
-                        : "hover:ring-1 hover:ring-blue-400/70")
-                  )}
-                >
-                  {interactive && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className={cn(
-                        "absolute right-1 -top-2.5 z-20 flex items-center gap-0.5 rounded-md border bg-background px-1 py-0.5 shadow-sm transition-opacity",
-                        active ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-                      )}
-                    >
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => onMoveField?.(idx, -1)}
-                        title="Move up"
-                        className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                      >
-                        <ArrowUp className="size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === inputs.length - 1}
-                        onClick={() => onMoveField?.(idx, 1)}
-                        title="Move down"
-                        className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                      >
-                        <ArrowDown className="size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDuplicateField?.(idx)}
-                        title="Duplicate field"
-                        className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        <Copy className="size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteField?.(idx)}
-                        title="Remove field"
-                        className="rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        <Trash2 className="size-3" />
-                      </button>
-                    </div>
-                  )}
-
-                  {f.type === "checkbox" ? (
-                    <label
-                      style={{
-                        display: "flex",
-                        alignItems: "flex-start",
-                        gap: "8px",
-                        fontSize: `${Math.max(12, d.baseFontSize - 1)}px`,
-                        color: d.textColor,
-                        cursor: interactive ? "pointer" : "default",
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        tabIndex={-1}
-                        readOnly
-                        style={{
-                          marginTop: "3px",
-                          accentColor: d.accentColor,
-                        }}
-                      />
-                      <span>
-                        {f.label || "Consent checkbox"}
-                        {f.required ? " *" : ""}
-                      </span>
-                    </label>
-                  ) : (
-                    <>
-                      <label
-                        style={{
-                          fontSize: `${Math.max(12, d.baseFontSize - 1)}px`,
-                          fontWeight: 600,
-                          marginBottom: "4px",
-                          display: "block",
-                          color: d.textColor,
-                        }}
-                      >
-                        {f.label || "Untitled field"}
-                        {f.required ? " *" : ""}
-                      </label>
-
-                      {f.type === "textarea" ? (
-                        <textarea
-                          rows={compact ? 2 : 3}
-                          placeholder={f.placeholder || ""}
-                          style={{ ...inputStyle, resize: "none" }}
-                          tabIndex={-1}
-                          readOnly
-                        />
-                      ) : f.type === "select" ? (
-                        <select
-                          disabled
-                          style={{ ...inputStyle, opacity: 0.9 }}
-                          tabIndex={-1}
-                        >
-                          <option>
-                            {f.options?.[0]
-                              ? `Select (${f.options.join(" / ")})`
-                              : "Select an option…"}
-                          </option>
-                        </select>
-                      ) : f.type === "telegram" ? (
-                        <div
-                          style={{
-                            ...inputStyle,
-                            display: "flex",
-                            alignItems: "center",
-                            padding: 0,
-                          }}
-                        >
-                          <span
-                            style={{
-                              padding: "9px 0 9px 11px",
-                              color: d.mutedColor,
-                              fontSize: `${d.baseFontSize}px`,
-                              userSelect: "none",
-                            }}
-                            aria-hidden
-                          >
-                            @
-                          </span>
-                          <input
-                            type="text"
-                            placeholder={f.placeholder || "username"}
-                            style={{
-                              ...inputStyle,
-                              border: "none",
-                              backgroundColor: "transparent",
-                              padding: "9px 11px 9px 4px",
-                              flex: 1,
-                            }}
-                            tabIndex={-1}
-                            readOnly
-                            onFocus={(e) => e.currentTarget.blur()}
-                          />
-                        </div>
-                      ) : (
-                        <input
-                          type={
-                            f.type === "email"
-                              ? "email"
-                              : f.type === "phone"
-                                ? "tel"
-                                : "text"
-                          }
-                          placeholder={f.placeholder || ""}
-                          style={inputStyle}
-                          tabIndex={-1}
-                          readOnly
-                          onFocus={(e) => e.currentTarget.blur()}
-                        />
-                      )}
-                    </>
-                  )}
-
-                  {f.helpText && !compact && (
-                    <div
-                      style={{
-                        fontSize: "11px",
-                        color: d.mutedColor,
-                        marginTop: "4px",
-                      }}
-                    >
-                      {f.helpText}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {inputs.map((f, idx) => (
+              <StaticFieldItem
+                key={f.id || `${f.name}-${idx}`}
+                field={f}
+                design={d}
+                inputStyle={inputStyle}
+                compact={compact}
+                isMobile={isMobile}
+              />
+            ))}
           </div>
         )}
 
@@ -763,6 +596,398 @@ export function FormPreview({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function FieldInputRenderer({
+  field: f,
+  design: d,
+  inputStyle,
+  compact,
+  interactive,
+}: {
+  field: FormField;
+  design: FormDesign;
+  inputStyle: React.CSSProperties;
+  compact?: boolean;
+  interactive?: boolean;
+}) {
+  return (
+    <>
+      {f.type === "checkbox" ? (
+        <label
+          style={{
+            display: "flex",
+            alignItems: "flex-start",
+            gap: "8px",
+            fontSize: `${Math.max(12, d.baseFontSize - 1)}px`,
+            color: d.textColor,
+            cursor: interactive ? "pointer" : "default",
+          }}
+        >
+          <input
+            type="checkbox"
+            tabIndex={-1}
+            readOnly
+            style={{
+              marginTop: "3px",
+              accentColor: d.accentColor,
+            }}
+          />
+          <span>
+            {f.label || "Consent checkbox"}
+            {f.required ? " *" : ""}
+          </span>
+        </label>
+      ) : (
+        <>
+          <label
+            style={{
+              fontSize: `${Math.max(12, d.baseFontSize - 1)}px`,
+              fontWeight: 600,
+              marginBottom: "4px",
+              display: "block",
+              color: d.textColor,
+            }}
+          >
+            {f.label || "Untitled field"}
+            {f.required ? " *" : ""}
+          </label>
+
+          {f.type === "textarea" ? (
+            <textarea
+              rows={compact ? 2 : 3}
+              placeholder={f.placeholder || ""}
+              style={{ ...inputStyle, resize: "none" }}
+              tabIndex={-1}
+              readOnly
+            />
+          ) : f.type === "select" ? (
+            <select
+              disabled
+              style={{ ...inputStyle, opacity: 0.9 }}
+              tabIndex={-1}
+            >
+              <option>
+                {f.options?.[0]
+                  ? `Select (${f.options.join(" / ")})`
+                  : "Select an option…"}
+              </option>
+            </select>
+          ) : f.type === "telegram" ? (
+            <div
+              style={{
+                ...inputStyle,
+                display: "flex",
+                alignItems: "center",
+                padding: 0,
+              }}
+            >
+              <span
+                style={{
+                  padding: "9px 0 9px 11px",
+                  color: d.mutedColor,
+                  fontSize: `${d.baseFontSize}px`,
+                  userSelect: "none",
+                }}
+                aria-hidden
+              >
+                @
+              </span>
+              <input
+                type="text"
+                placeholder={f.placeholder || "username"}
+                style={{
+                  ...inputStyle,
+                  border: "none",
+                  backgroundColor: "transparent",
+                  padding: "9px 11px 9px 4px",
+                  flex: 1,
+                }}
+                tabIndex={-1}
+                readOnly
+                onFocus={(e) => e.currentTarget.blur()}
+              />
+            </div>
+          ) : (
+            <input
+              type={
+                f.type === "email"
+                  ? "email"
+                  : f.type === "phone"
+                    ? "tel"
+                    : "text"
+              }
+              placeholder={f.placeholder || ""}
+              style={inputStyle}
+              tabIndex={-1}
+              readOnly
+              onFocus={(e) => e.currentTarget.blur()}
+            />
+          )}
+        </>
+      )}
+
+      {f.helpText && !compact && (
+        <div
+          style={{
+            fontSize: "11px",
+            color: d.mutedColor,
+            marginTop: "4px",
+          }}
+        >
+          {f.helpText}
+        </div>
+      )}
+    </>
+  );
+}
+
+function StaticFieldItem({
+  field,
+  design,
+  inputStyle,
+  compact,
+  isMobile,
+}: {
+  field: FormField;
+  design: FormDesign;
+  inputStyle: React.CSSProperties;
+  compact?: boolean;
+  isMobile: boolean;
+}) {
+  const spanStyle: React.CSSProperties =
+    !isMobile && field.width === "half"
+      ? { flex: "1 1 calc(50% - 6px)", minWidth: "150px" }
+      : { flex: "1 1 100%" };
+
+  return (
+    <div style={spanStyle}>
+      <FieldInputRenderer
+        field={field}
+        design={design}
+        inputStyle={inputStyle}
+        compact={compact}
+      />
+    </div>
+  );
+}
+
+function InteractiveFieldsArea({
+  inputs,
+  design: d,
+  inputStyle,
+  compact,
+  isMobile,
+  isSelected,
+  onSelect,
+  onMoveField,
+  onDuplicateField,
+  onDeleteField,
+}: {
+  inputs: FormField[];
+  design: FormDesign;
+  inputStyle: React.CSSProperties;
+  compact?: boolean;
+  isMobile: boolean;
+  isSelected: (kind: StudioSelection["kind"], idx?: number) => boolean;
+  onSelect?: (sel: StudioSelection) => void;
+  onMoveField?: (idx: number, dir: -1 | 1) => void;
+  onDuplicateField?: (idx: number) => void;
+  onDeleteField?: (idx: number) => void;
+}) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: "form-fields-dropzone",
+  });
+
+  const itemIds = useMemo(
+    () => inputs.map((f, idx) => f.id || `f_${idx}_${f.name}`),
+    [inputs]
+  );
+
+  if (inputs.length === 0) {
+    return (
+      <div
+        ref={setNodeRef}
+        style={{
+          fontSize: "13px",
+          color: d.mutedColor,
+          padding: "20px 16px",
+          border: `1.5px dashed ${isOver ? "#2563eb" : d.borderColor}`,
+          borderRadius: `${d.inputRadius}px`,
+          textAlign: "center",
+          backgroundColor: isOver ? "rgba(37, 99, 235, 0.05)" : undefined,
+        }}
+        className="transition-colors"
+      >
+        Drag or click fields from the left panel to build your form.
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        gap: compact ? "8px" : "12px",
+      }}
+      className={cn(
+        "rounded-lg transition-colors",
+        isOver && "ring-2 ring-blue-500/60 bg-blue-500/[0.03] p-1 -m-1"
+      )}
+    >
+      <SortableContext items={itemIds} strategy={rectSortingStrategy}>
+        {inputs.map((f, idx) => (
+          <InteractiveSortableField
+            key={itemIds[idx]}
+            sortableId={itemIds[idx]}
+            field={f}
+            idx={idx}
+            total={inputs.length}
+            design={d}
+            inputStyle={inputStyle}
+            compact={compact}
+            isMobile={isMobile}
+            active={isSelected("field", idx)}
+            onSelect={onSelect}
+            onMoveField={onMoveField}
+            onDuplicateField={onDuplicateField}
+            onDeleteField={onDeleteField}
+          />
+        ))}
+      </SortableContext>
+    </div>
+  );
+}
+
+function InteractiveSortableField({
+  sortableId,
+  field: f,
+  idx,
+  total,
+  design: d,
+  inputStyle,
+  compact,
+  isMobile,
+  active,
+  onSelect,
+  onMoveField,
+  onDuplicateField,
+  onDeleteField,
+}: {
+  sortableId: string;
+  field: FormField;
+  idx: number;
+  total: number;
+  design: FormDesign;
+  inputStyle: React.CSSProperties;
+  compact?: boolean;
+  isMobile: boolean;
+  active: boolean;
+  onSelect?: (sel: StudioSelection) => void;
+  onMoveField?: (idx: number, dir: -1 | 1) => void;
+  onDuplicateField?: (idx: number) => void;
+  onDeleteField?: (idx: number) => void;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: sortableId });
+
+  const spanStyle: React.CSSProperties =
+    !isMobile && f.width === "half"
+      ? { flex: "1 1 calc(50% - 6px)", minWidth: "150px" }
+      : { flex: "1 1 100%" };
+
+  return (
+    <div
+      ref={setNodeRef}
+      {...attributes}
+      {...listeners}
+      onClick={(e) => {
+        if (!onSelect) return;
+        e.stopPropagation();
+        onSelect({ kind: "field", index: idx });
+      }}
+      style={{
+        ...spanStyle,
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }}
+      className={cn(
+        "group relative rounded-lg p-1 -m-1 transition-shadow cursor-pointer",
+        isDragging && "opacity-45 z-20",
+        active
+          ? "ring-2 ring-blue-600 bg-blue-500/[0.03]"
+          : "hover:ring-1 hover:ring-blue-400/70"
+      )}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+        className={cn(
+          "absolute right-1 -top-2.5 z-20 flex items-center gap-0.5 rounded-md border bg-background px-1 py-0.5 shadow-sm transition-opacity",
+          active ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+        )}
+      >
+        <span
+          {...attributes}
+          {...listeners}
+          title="Drag to reorder"
+          className="cursor-grab rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing"
+        >
+          <GripVertical className="size-3" />
+        </span>
+        <button
+          type="button"
+          disabled={idx === 0}
+          onClick={() => onMoveField?.(idx, -1)}
+          title="Move up"
+          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+        >
+          <ArrowUp className="size-3" />
+        </button>
+        <button
+          type="button"
+          disabled={idx === total - 1}
+          onClick={() => onMoveField?.(idx, 1)}
+          title="Move down"
+          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+        >
+          <ArrowDown className="size-3" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onDuplicateField?.(idx)}
+          title="Duplicate field"
+          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <Copy className="size-3" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onDeleteField?.(idx)}
+          title="Remove field"
+          className="rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+        >
+          <Trash2 className="size-3" />
+        </button>
+      </div>
+
+      <FieldInputRenderer
+        field={f}
+        design={d}
+        inputStyle={inputStyle}
+        compact={compact}
+        interactive
+      />
     </div>
   );
 }

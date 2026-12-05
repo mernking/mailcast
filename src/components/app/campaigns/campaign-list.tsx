@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Send, Trash2, Pencil, Plus } from "lucide-react";
+import { Send, Trash2, Pencil, Plus, Globe, ExternalLink, Loader2 } from "lucide-react";
 import { useFetch, apiFetch, fmtDate, truncate } from "../use-api";
 import { SectionHeading } from "../section-heading";
 import { EmptyState } from "../empty-state";
@@ -28,7 +29,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Loader2 } from "lucide-react";
 
 interface CampaignListItem {
   id: string;
@@ -38,6 +38,8 @@ interface CampaignListItem {
   totalRecip: number;
   sentCount: number;
   failedCount: number;
+  published?: boolean;
+  slug?: string | null;
   createdAt: string;
   sentAt: string | null;
   sender: { email: string; fromName: string } | null;
@@ -47,9 +49,27 @@ export function CampaignList() {
   const { data, loading, refetch } = useFetch<CampaignListItem[]>("/api/campaigns");
   const router = useRouter();
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingBlogId, setTogglingBlogId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const campaigns = data || [];
+
+  const toggleBlog = async (c: CampaignListItem) => {
+    setTogglingBlogId(c.id);
+    try {
+      const next = !c.published;
+      await apiFetch(`/api/campaigns/${c.id}/publish`, {
+        method: "POST",
+        body: JSON.stringify({ published: next }),
+      });
+      toast.success(next ? "Published to public blog" : "Removed from public blog");
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update blog status");
+    } finally {
+      setTogglingBlogId(null);
+    }
+  };
 
   const confirmDelete = async () => {
     if (!deletingId) return;
@@ -96,6 +116,7 @@ export function CampaignList() {
                 <TableHead className="pl-4">Title</TableHead>
                 <TableHead>Subject</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Public Blog</TableHead>
                 <TableHead>Sent / Total</TableHead>
                 <TableHead>Created</TableHead>
                 <TableHead className="text-right pr-4">Actions</TableHead>
@@ -104,14 +125,43 @@ export function CampaignList() {
             <TableBody>
               {campaigns.map((c) => (
                 <TableRow key={c.id}>
-                  <TableCell className="pl-4 font-medium max-w-[240px] truncate">
+                  <TableCell className="pl-4 font-medium max-w-[220px] truncate">
                     {c.title}
                   </TableCell>
-                  <TableCell className="text-muted-foreground max-w-[260px] truncate">
-                    {truncate(c.subject || "—", 50)}
+                  <TableCell className="text-muted-foreground max-w-[220px] truncate">
+                    {truncate(c.subject || "—", 46)}
                   </TableCell>
                   <TableCell>
                     <StatusBadge status={c.status} />
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant={c.published ? "secondary" : "outline"}
+                        size="sm"
+                        className="h-7 px-2.5 text-xs gap-1 rounded-full whitespace-nowrap"
+                        disabled={togglingBlogId === c.id}
+                        onClick={() => void toggleBlog(c)}
+                      >
+                        {togglingBlogId === c.id ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <Globe className="size-3" />
+                        )}
+                        {c.published ? "Unpublish" : "Publish"}
+                      </Button>
+                      {c.published && c.slug && (
+                        <Link
+                          href={`/blog/${c.slug}`}
+                          target="_blank"
+                          className="inline-flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
+                          title={`View /blog/${c.slug}`}
+                        >
+                          <ExternalLink className="size-3" />
+                        </Link>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell className="text-muted-foreground">
                     {c.sentCount} / {c.totalRecip}

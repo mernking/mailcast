@@ -22,6 +22,7 @@ export async function GET(
 
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get("q") || "").trim();
+    const status = (searchParams.get("status") || "all").trim().toLowerCase();
     const page = Math.max(
       1,
       parseInt(searchParams.get("page") || "1", 10) || 1
@@ -35,16 +36,18 @@ export async function GET(
     );
 
     // Build the where-clause on the join table (assignment.groupId) and an
-    // optional search filter on the contact.
-    const contactWhere = q
-      ? {
-          OR: [
-            { email: { contains: q } },
-            { name: { contains: q } },
-            { tags: { contains: q } },
-          ],
-        }
-      : {};
+    // optional search/status filter on the contact.
+    const contactWhere: Record<string, unknown> = {};
+    if (status === "active") contactWhere.active = true;
+    else if (status === "unsubscribed") contactWhere.active = false;
+    if (q) {
+      contactWhere.OR = [
+        { email: { contains: q } },
+        { name: { contains: q } },
+        { tags: { contains: q } },
+        { unsubscribeReason: { contains: q } },
+      ];
+    }
 
     const [total, assignments] = await Promise.all([
       db.contactGroupAssignment.count({
@@ -63,6 +66,8 @@ export async function GET(
               name: true,
               tags: true,
               active: true,
+              unsubscribedAt: true,
+              unsubscribeReason: true,
               telegram: true,
               createdAt: true,
             },

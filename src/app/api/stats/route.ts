@@ -8,14 +8,17 @@ export async function GET() {
     const [
       totalContacts,
       activeContacts,
+      unsubscribedContacts,
       totalCampaigns,
       sentCampaignsAgg,
       sentSumAgg,
       deliveryAgg,
       recentCampaigns,
+      recentUnsubRecords,
     ] = await Promise.all([
       db.contact.count(),
       db.contact.count({ where: { active: true } }),
+      db.contact.count({ where: { active: false } }),
       db.campaign.count(),
       db.campaign.aggregate({ _count: { _all: true }, where: { status: "sent" } }),
       db.campaign.aggregate({ _sum: { sentCount: true } }),
@@ -28,7 +31,22 @@ export async function GET() {
         take: 5,
         include: { sender: { select: { email: true, fromName: true } } },
       }),
+      db.unsubscribeRecord.findMany({
+        orderBy: { createdAt: "desc" },
+        take: 200,
+        select: { reason: true },
+      }),
     ]);
+
+    const reasonMap = new Map<string, number>();
+    for (const r of recentUnsubRecords) {
+      const key = r.reason || "No reason provided";
+      reasonMap.set(key, (reasonMap.get(key) || 0) + 1);
+    }
+    const unsubscribeReasons = Array.from(reasonMap.entries())
+      .map(([reason, count]) => ({ reason, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
 
     const sentSum = sentSumAgg._sum.sentCount || 0;
     const sentForDelivery = deliveryAgg._sum.sentCount || 0;
@@ -41,6 +59,8 @@ export async function GET() {
     return NextResponse.json({
       totalContacts,
       activeContacts,
+      unsubscribedContacts,
+      unsubscribeReasons,
       totalCampaigns,
       sentCampaigns: sentCampaignsAgg._count._all,
       totalEmailsSent: sentSum,

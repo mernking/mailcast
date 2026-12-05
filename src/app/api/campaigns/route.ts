@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { slugify } from "@/lib/blog-render";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,8 @@ export async function GET() {
       failedCount: c.failedCount,
       openedCount: c.openedCount,
       fontFamily: c.fontFamily,
+      published: c.published,
+      slug: c.slug,
       createdAt: c.createdAt,
       sentAt: c.sentAt,
       sender: c.sender ? { email: c.sender.email, fromName: c.sender.fromName } : null,
@@ -43,7 +46,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
     }
 
-    const { title, subject, content, preheader, senderId, contentType, targetGroupId, trackOpens, trackClicks, fontFamily } = (body ?? {}) as {
+    const {
+      title,
+      subject,
+      content,
+      preheader,
+      senderId,
+      contentType,
+      targetGroupId,
+      trackOpens,
+      trackClicks,
+      fontFamily,
+      published,
+      blogExcerpt,
+    } = (body ?? {}) as {
       title?: string;
       subject?: string;
       content?: string;
@@ -54,6 +70,8 @@ export async function POST(req: NextRequest) {
       trackOpens?: boolean;
       trackClicks?: boolean;
       fontFamily?: string;
+      published?: boolean;
+      blogExcerpt?: string | null;
     };
 
     if (!title || title.trim().length === 0) {
@@ -74,6 +92,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Sender not found" }, { status: 404 });
     }
 
+    const wantPublished = published === true;
+    let uniqueSlug: string | null = null;
+    if (wantPublished) {
+      const base = slugify(title.trim());
+      uniqueSlug = base;
+      let suffix = 2;
+      while (
+        await db.campaign.findFirst({ where: { slug: uniqueSlug }, select: { id: true } })
+      ) {
+        uniqueSlug = `${base}-${suffix++}`;
+      }
+    }
+
     const campaign = await db.campaign.create({
       data: {
         title: title.trim(),
@@ -87,6 +118,12 @@ export async function POST(req: NextRequest) {
         trackOpens: trackOpens !== false,
         trackClicks: trackClicks !== false,
         fontFamily: fontFamily || "helvetica",
+        published: wantPublished,
+        publishedAt: wantPublished ? new Date() : null,
+        slug: uniqueSlug,
+        blogExcerpt: wantPublished && typeof blogExcerpt === "string" && blogExcerpt.trim()
+          ? blogExcerpt.trim()
+          : null,
         status: "draft",
       },
       include: {
@@ -112,6 +149,10 @@ export async function POST(req: NextRequest) {
         trackOpens: campaign.trackOpens,
         trackClicks: campaign.trackClicks,
         fontFamily: campaign.fontFamily,
+        published: campaign.published,
+        publishedAt: campaign.publishedAt,
+        slug: campaign.slug,
+        blogExcerpt: campaign.blogExcerpt,
         createdAt: campaign.createdAt,
         updatedAt: campaign.updatedAt,
         sentAt: campaign.sentAt,

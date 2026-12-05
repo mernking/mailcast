@@ -79,6 +79,8 @@ interface ContactItem {
   tags: string;
   source: string;
   active: boolean;
+  unsubscribedAt?: string | null;
+  unsubscribeReason?: string | null;
   telegram?: string | null;
   createdAt: string;
 }
@@ -115,6 +117,7 @@ export function ContactList() {
 
   // Active group filter: ALL_SENTINEL means "all contacts".
   const [activeGroupId, setActiveGroupId] = useState<string>(ALL_SENTINEL);
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "unsubscribed">("all");
 
   // Group editor dialog (create / edit). Holds the group being edited.
   const [editingGroup, setEditingGroup] = useState<GroupItem | null | "new">(
@@ -131,10 +134,10 @@ export function ContactList() {
     return () => clearTimeout(t);
   }, [q]);
 
-  // Reset page when the active group changes.
-  useEffect(() => {
+  const selectGroup = useCallback((groupId: string) => {
+    setActiveGroupId(groupId);
     setPage(1);
-  }, [activeGroupId]);
+  }, []);
 
   // Fetch the groups rail. Stays mounted for the lifetime of the list.
   const { data: groupsData, refetch: refetchGroups } = useFetch<GroupItem[]>(
@@ -144,14 +147,13 @@ export function ContactList() {
 
   // Fetch the contacts — from the group endpoint when a group is selected,
   // or from the regular contacts endpoint when "All" is selected.
+  const querySuffix = `${debouncedQ ? `&q=${encodeURIComponent(debouncedQ)}` : ""}${
+    statusFilter !== "all" ? `&status=${statusFilter}` : ""
+  }`;
   const contactsUrl =
     activeGroupId === ALL_SENTINEL
-      ? `/api/contacts?page=${page}&limit=${PAGE_SIZE}${
-          debouncedQ ? `&q=${encodeURIComponent(debouncedQ)}` : ""
-        }`
-      : `/api/groups/${activeGroupId}/contacts?page=${page}&limit=${PAGE_SIZE}${
-          debouncedQ ? `&q=${encodeURIComponent(debouncedQ)}` : ""
-        }`;
+      ? `/api/contacts?page=${page}&limit=${PAGE_SIZE}${querySuffix}`
+      : `/api/groups/${activeGroupId}/contacts?page=${page}&limit=${PAGE_SIZE}${querySuffix}`;
   const { data, loading, refetch } = useFetch<ContactsResponse>(contactsUrl);
 
   // Refresh the rail whenever contacts change (membership counts may change).
@@ -190,7 +192,7 @@ export function ContactList() {
     try {
       await apiFetch(`/api/groups/${deletingGroup.id}`, { method: "DELETE" });
       toast.success("Group deleted");
-      if (activeGroupId === deletingGroup.id) setActiveGroupId(ALL_SENTINEL);
+      if (activeGroupId === deletingGroup.id) selectGroup(ALL_SENTINEL);
       setDeletingGroup(null);
       refetchGroups();
     } catch (err) {
@@ -227,7 +229,7 @@ export function ContactList() {
       <div className="md:hidden flex items-center gap-2">
         <Select
           value={activeGroupId}
-          onValueChange={(v) => setActiveGroupId(v)}
+          onValueChange={(v) => selectGroup(v)}
         >
           <SelectTrigger className="flex-1">
             <SelectValue placeholder="All contacts" />
@@ -279,7 +281,7 @@ export function ContactList() {
 
           <button
             type="button"
-            onClick={() => setActiveGroupId(ALL_SENTINEL)}
+            onClick={() => selectGroup(ALL_SENTINEL)}
             className={`text-sm rounded-lg px-2 py-1.5 text-left flex items-center justify-between gap-2 transition-colors ${
               activeGroupId === ALL_SENTINEL
                 ? "bg-primary/10 text-foreground font-medium"
@@ -314,7 +316,7 @@ export function ContactList() {
                   key={g.id}
                   group={g}
                   active={activeGroupId === g.id}
-                  onSelect={() => setActiveGroupId(g.id)}
+                  onSelect={() => selectGroup(g.id)}
                   onEdit={() => setEditingGroup(g)}
                   onDelete={() => setDeletingGroup(g)}
                 />
@@ -334,6 +336,29 @@ export function ContactList() {
                 placeholder="Search email, name, tag…"
                 className="pl-9"
               />
+            </div>
+            <div
+              className="inline-flex items-center rounded-lg border bg-card p-0.5 text-xs"
+              role="group"
+              aria-label="Filter contacts by subscription status"
+            >
+              {(["all", "active", "unsubscribed"] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(st);
+                    setPage(1);
+                  }}
+                  className={`px-2.5 py-1 rounded-md capitalize whitespace-nowrap transition-colors ${
+                    statusFilter === st
+                      ? "bg-foreground text-background font-medium"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
             </div>
             <div className="text-sm text-muted-foreground whitespace-nowrap">
               {totalContactsLabel} total
@@ -357,7 +382,7 @@ export function ContactList() {
                 size="icon"
                 className="size-6 rounded-full"
                 aria-label="Clear group filter"
-                onClick={() => setActiveGroupId(ALL_SENTINEL)}
+                onClick={() => selectGroup(ALL_SENTINEL)}
               >
                 <X className="size-3.5" />
               </Button>
@@ -468,6 +493,7 @@ export function ContactList() {
         open={addOpen}
         onOpenChange={setAddOpen}
         onAdded={() => refreshAll()}
+        onGroupsChanged={() => refetchGroups()}
       />
 
       <ImportDialog
@@ -484,7 +510,7 @@ export function ContactList() {
           setEditingGroup(null);
           refetchGroups();
           if (isNewGroup) {
-            setActiveGroupId(g.id);
+            selectGroup(g.id);
           }
         }}
       />
@@ -704,9 +730,19 @@ function ContactRow({
             Active
           </Badge>
         ) : (
-          <Badge variant="outline" className="border-transparent bg-muted text-muted-foreground">
-            Unsubscribed
-          </Badge>
+          <div className="flex flex-col gap-0.5 max-w-[14rem]">
+            <Badge variant="outline" className="border-transparent bg-muted text-muted-foreground w-fit">
+              Unsubscribed
+            </Badge>
+            {contact.unsubscribeReason && (
+              <span
+                className="text-[11px] text-muted-foreground truncate"
+                title={contact.unsubscribeReason}
+              >
+                {contact.unsubscribeReason}
+              </span>
+            )}
+          </div>
         )}
       </TableCell>
       <TableCell className="text-muted-foreground text-xs">
@@ -787,23 +823,54 @@ function AddContactDialog({
   open,
   onOpenChange,
   onAdded,
+  onGroupsChanged,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onAdded: () => void;
+  onGroupsChanged: () => void;
 }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [tags, setTags] = useState("");
   const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
-  const { data: groups } = useFetch<GroupItem[]>("/api/groups");
+  const [newGroupMode, setNewGroupMode] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const { data: groups, refetch: refetchModalGroups } = useFetch<GroupItem[]>("/api/groups");
 
   const reset = () => {
     setEmail("");
     setName("");
     setTags("");
     setSelectedGroups([]);
+    setNewGroupMode(false);
+    setNewGroupName("");
+  };
+
+  const createInlineGroup = async () => {
+    if (!newGroupName.trim()) {
+      toast.error("Group name is required");
+      return;
+    }
+    setCreatingGroup(true);
+    try {
+      const created = await apiFetch<GroupItem>("/api/groups", {
+        method: "POST",
+        body: JSON.stringify({ name: newGroupName.trim(), color: "#1a1a1a" }),
+      });
+      toast.success(`Group "${created.name}" created`);
+      setNewGroupName("");
+      setNewGroupMode(false);
+      setSelectedGroups((curr) => [...curr, created.id]);
+      refetchModalGroups();
+      onGroupsChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to create group");
+    } finally {
+      setCreatingGroup(false);
+    }
   };
 
   const submit = async () => {
@@ -871,7 +938,41 @@ function AddContactDialog({
             <p className="text-xs text-muted-foreground">Comma-separated.</p>
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label>Groups (optional)</Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label>Groups (optional)</Label>
+              <button
+                type="button"
+                onClick={() => setNewGroupMode((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+              >
+                <Plus className="size-3" /> New group
+              </button>
+            </div>
+            {newGroupMode && (
+              <div className="flex items-center gap-2 rounded-lg border bg-muted/40 p-2">
+                <Input
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  placeholder="New group name"
+                  className="h-8 text-xs"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void createInlineGroup();
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 px-2.5 text-xs shrink-0"
+                  disabled={creatingGroup}
+                  onClick={createInlineGroup}
+                >
+                  {creatingGroup ? <Loader2 className="size-3.5 animate-spin" /> : "Add"}
+                </Button>
+              </div>
+            )}
             {groups && groups.length > 0 ? (
               <div className="flex flex-wrap gap-2" role="group" aria-label="Groups">
                 {groups.map((group) => {
@@ -905,7 +1006,7 @@ function AddContactDialog({
                 })}
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground">No groups yet — create one in the Groups tab.</p>
+              <p className="text-xs text-muted-foreground">No groups yet — use + New group above.</p>
             )}
           </div>
         </div>
@@ -933,27 +1034,32 @@ function GroupEditorDialog({
   onOpenChange: (o: boolean) => void;
   onSaved: (group: GroupItem, isNew: boolean) => void;
 }) {
-  const open = target !== null;
-  const existing = target && target !== "new" ? target : null;
+  if (!target) return null;
+  return (
+    <GroupEditorDialogForm
+      key={target === "new" ? "new" : target.id}
+      target={target}
+      onOpenChange={onOpenChange}
+      onSaved={onSaved}
+    />
+  );
+}
 
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [color, setColor] = useState("#1a1a1a");
+function GroupEditorDialogForm({
+  target,
+  onOpenChange,
+  onSaved,
+}: {
+  target: GroupItem | "new";
+  onOpenChange: (o: boolean) => void;
+  onSaved: (group: GroupItem, isNew: boolean) => void;
+}) {
+  const existing = target !== "new" ? target : null;
+
+  const [name, setName] = useState(existing?.name ?? "");
+  const [description, setDescription] = useState(existing?.description ?? "");
+  const [color, setColor] = useState(existing?.color || "#1a1a1a");
   const [saving, setSaving] = useState(false);
-
-  // Hydrate whenever the target changes.
-  useEffect(() => {
-    if (!open) return;
-    if (existing) {
-      setName(existing.name);
-      setDescription(existing.description || "");
-      setColor(existing.color || "#1a1a1a");
-    } else {
-      setName("");
-      setDescription("");
-      setColor("#1a1a1a");
-    }
-  }, [open, existing]);
 
   const submit = async () => {
     if (!name.trim()) {
@@ -992,7 +1098,7 @@ function GroupEditorDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>

@@ -39,13 +39,16 @@ model Contact {
   /// Telegram username (without @), if collected via a form
   telegram       String?
   /// Telegram numeric chat id, captured when the user messages the bot
-  telegramChatId String?  @map("telegramChatId")
-  createdAt DateTime @default(now()) @map("createdAt")
-  updatedAt DateTime @updatedAt @map("updatedAt")
+  telegramChatId    String?   @map("telegramChatId")
+  unsubscribedAt    DateTime? @map("unsubscribedAt")
+  unsubscribeReason String?   @map("unsubscribeReason")
+  createdAt         DateTime  @default(now()) @map("createdAt")
+  updatedAt         DateTime  @updatedAt @map("updatedAt")
 
   recipients       CampaignRecipient[]
   enrollments      AutomationEnrollment[]
   groupAssignments ContactGroupAssignment[]
+  unsubscribes     UnsubscribeRecord[]
 
   @@index([email])
   @@index([active])
@@ -90,9 +93,27 @@ model Campaign {
   updatedAt   DateTime @updatedAt @map("updatedAt")
   sentAt      DateTime?  @map("sentAt")
 
-  recipients CampaignRecipient[]
+  recipients   CampaignRecipient[]
+  unsubscribes UnsubscribeRecord[]
 
   @@index([status])
+}
+
+/// Tracks newsletter unsubscribes and optional subscriber feedback reasons.
+model UnsubscribeRecord {
+  id         String    @id @default(cuid())
+  contactId  String    @map("contactId")
+  contact    Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  campaignId String?   @map("campaignId")
+  campaign   Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  email      String
+  reason     String    @default("No reason provided")
+  comment    String?
+  createdAt  DateTime  @default(now()) @map("createdAt")
+
+  @@index([contactId])
+  @@index([campaignId])
+  @@index([reason])
 }
 
 /// Per-recipient delivery record for a campaign.

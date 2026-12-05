@@ -64,12 +64,26 @@ export async function GET(
         sentAt: r.sentAt,
       }));
 
+    const unsubscribes = await db.unsubscribeRecord.findMany({
+      where: { campaignId: id },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: {
+        email: true,
+        reason: true,
+        comment: true,
+        createdAt: true,
+      },
+    });
+
     return NextResponse.json({
       totalRecip: campaign.totalRecip,
       sentCount: campaign.sentCount,
       failedCount: campaign.failedCount,
       openedCount: campaign.openedCount,
       clickedCount: campaign.clickedCount,
+      unsubscribedCount: unsubscribes.length,
+      unsubscribes,
       trackOpens: campaign.trackOpens,
       trackClicks: campaign.trackClicks,
       eventCounts,

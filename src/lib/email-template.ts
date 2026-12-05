@@ -8,6 +8,7 @@ interface RenderOptions {
   contentType?: EmailContentType;
   preheader?: string;
   unsubscribeEmail?: string;
+  unsubscribeUrl?: string;
   fontFamily?: string;
 }
 
@@ -79,12 +80,18 @@ export function renderEmailHtml(content: string, opts: RenderOptions = {}): stri
   const canvasBg = builderDoc?.theme.canvasBg || "#faf9f6";
   const footerColor = builderDoc?.theme.footerColor || "#888";
 
-  const footer = opts.unsubscribeEmail
+  const unsubscribeHref = opts.unsubscribeUrl
+    ? escapeHtml(opts.unsubscribeUrl)
+    : opts.unsubscribeEmail
+      ? `mailto:${escapeHtml(opts.unsubscribeEmail)}?subject=Unsubscribe`
+      : "";
+
+  const footer = unsubscribeHref
     ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${isBuilderHtml ? "padding:16px 12px 24px 12px" : "border-top:1px solid #ececec;margin-top:32px;padding-top:24px;padding-bottom:24px"}">
         <tr>
           <td align="center" style="font-family:${fontStack};font-size:12px;line-height:18px;color:${escapeHtml(footerColor)}">
             You received this email because you subscribed to our newsletter.<br/>
-            <a href="mailto:${escapeHtml(opts.unsubscribeEmail)}?subject=Unsubscribe" style="color:${escapeHtml(footerColor)};text-decoration:underline">Unsubscribe</a>
+            <a href="${unsubscribeHref}" style="color:${escapeHtml(footerColor)};text-decoration:underline">Unsubscribe</a>
             &nbsp;&middot;&nbsp; Reply to this email to get in touch.
           </td>
         </tr>

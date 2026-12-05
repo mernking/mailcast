@@ -82,6 +82,7 @@ export interface SendCampaignArgs {
   contentType?: EmailContentType;
   preheader?: string | null;
   fontFamily?: string;
+  unsubscribeUrl?: string;
 }
 
 /** Send a single campaign email to one recipient with merge tags applied. */
@@ -96,6 +97,7 @@ export async function sendCampaignEmail(args: SendCampaignArgs): Promise<SendRes
     contentType,
     preheader,
     unsubscribeEmail: args.sender.email,
+    unsubscribeUrl: args.unsubscribeUrl,
     fontFamily: args.fontFamily,
   });
   const text = renderEmailText(body, contentType);
@@ -141,7 +143,9 @@ export async function sendCampaignEmail(args: SendCampaignArgs): Promise<SendRes
       attachments,
       // Encourage interactive clients to render the HTML version
       headers: {
-        "List-Unsubscribe": `<mailto:${args.sender.email}?subject=Unsubscribe>`,
+        "List-Unsubscribe": args.unsubscribeUrl
+          ? `<${args.unsubscribeUrl}>, <mailto:${args.sender.email}?subject=Unsubscribe>`
+          : `<mailto:${args.sender.email}?subject=Unsubscribe>`,
         "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
         "X-Mailer": "MailCast",
       },

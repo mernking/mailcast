@@ -45,6 +45,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -55,6 +56,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import {
+  QuickCreateGroupDialog,
+  QuickCreateWorkflowDialog,
+} from "@/components/app/quick-create";
 import type { StudioSelection } from "./form-preview";
 import type { LinkedGroup } from "./types";
 
@@ -116,6 +121,8 @@ interface FormInspectorProps {
   onTagsToAdd: (v: string) => void;
   onLinkMode: (v: string) => void;
   onLinkedWorkflowId: (v: string) => void;
+  onRefreshGroups?: () => void;
+  onRefreshWorkflows?: () => void;
   onCloseStudio: () => void;
 }
 
@@ -346,9 +353,13 @@ export function FormInspector({
   onTagsToAdd,
   onLinkMode,
   onLinkedWorkflowId,
+  onRefreshGroups,
+  onRefreshWorkflows,
   onCloseStudio,
 }: FormInspectorProps) {
   const router = useRouter();
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [createWorkflowOpen, setCreateWorkflowOpen] = useState(false);
   const selectedField =
     selected?.kind === "field" ? fields[selected.index] ?? null : null;
 
@@ -1420,7 +1431,16 @@ export function FormInspector({
                 <Users className="size-3.5" />
                 Recipient Group
               </div>
-              <Select value={linkMode} onValueChange={onLinkMode}>
+              <Select
+                value={linkMode}
+                onValueChange={(v) => {
+                  if (v === "__create_group_now__") {
+                    setCreateGroupOpen(true);
+                    return;
+                  }
+                  onLinkMode(v);
+                }}
+              >
                 <SelectTrigger className="h-8 text-xs">
                   <SelectValue placeholder="No group linked" />
                 </SelectTrigger>
@@ -1429,7 +1449,7 @@ export function FormInspector({
                     No group (contacts only)
                   </SelectItem>
                   <SelectItem value={LINK_CREATE}>
-                    Create a new group for this form
+                    Auto-create group on save
                   </SelectItem>
                   {groups.map((g) => (
                     <SelectItem
@@ -1440,6 +1460,10 @@ export function FormInspector({
                       {g.name} ({g.contactCount})
                     </SelectItem>
                   ))}
+                  <SelectSeparator />
+                  <SelectItem value="__create_group_now__" className="font-medium text-primary">
+                    + Create named group now…
+                  </SelectItem>
                 </SelectContent>
               </Select>
               {linkedGroup && (
@@ -1473,11 +1497,20 @@ export function FormInspector({
                       router.push(`/dashboard/automations?newFormId=${formId}`);
                     }}
                   >
-                    New flow <ExternalLink className="size-3" />
+                    Open flow studio <ExternalLink className="size-3" />
                   </Button>
                 )}
               </div>
-              <Select value={linkedWorkflowId} onValueChange={onLinkedWorkflowId}>
+              <Select
+                value={linkedWorkflowId}
+                onValueChange={(v) => {
+                  if (v === "__create_workflow__") {
+                    setCreateWorkflowOpen(true);
+                    return;
+                  }
+                  onLinkedWorkflowId(v);
+                }}
+              >
                 <SelectTrigger className="h-8 text-xs">
                   <SelectValue placeholder="No automation linked" />
                 </SelectTrigger>
@@ -1488,6 +1521,10 @@ export function FormInspector({
                       {w.name} ({w.enabled ? "Enabled" : "Paused"})
                     </SelectItem>
                   ))}
+                  <SelectSeparator />
+                  <SelectItem value="__create_workflow__" className="font-medium text-primary">
+                    + Create new workflow…
+                  </SelectItem>
                 </SelectContent>
               </Select>
               <p className="text-[11px] text-muted-foreground leading-relaxed">
@@ -1498,6 +1535,26 @@ export function FormInspector({
           </div>
         )}
       </div>
+
+      <QuickCreateGroupDialog
+        open={createGroupOpen}
+        onOpenChange={setCreateGroupOpen}
+        onCreated={(g) => {
+          onRefreshGroups?.();
+          onLinkMode(g.id);
+        }}
+      />
+
+      <QuickCreateWorkflowDialog
+        open={createWorkflowOpen}
+        onOpenChange={setCreateWorkflowOpen}
+        defaultFormId={!isNew && formId ? formId : undefined}
+        defaultFormName={name.trim() || undefined}
+        onCreated={(wf) => {
+          onRefreshWorkflows?.();
+          onLinkedWorkflowId(wf.id);
+        }}
+      />
     </div>
   );
 }

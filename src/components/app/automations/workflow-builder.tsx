@@ -31,11 +31,13 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
 
 import { useFetch, apiFetch } from "../use-api";
+import { QuickCreateSenderDialog } from "../quick-create";
 import { nodeTypes as flowNodeTypes } from "./flow-nodes";
 import { NodeLibrary } from "./node-library";
 import {
@@ -261,12 +263,13 @@ function BuilderInner({
     }
   }, [isNew, initialWorkflow, reactFlow]);
 
-  const { data: senders } = useFetch<Sender[]>("/api/senders");
-  const { data: forms } = useFetch<Form[]>("/api/forms");
-  const { data: groups } = useFetch<Group[] | { error: string }>("/api/groups");
-  const { data: campaigns } = useFetch<CampaignOption[]>("/api/campaigns");
+  const { data: senders, refetch: refetchSenders } = useFetch<Sender[]>("/api/senders");
+  const { data: forms, refetch: refetchForms } = useFetch<Form[]>("/api/forms");
+  const { data: groups, refetch: refetchGroups } = useFetch<Group[] | { error: string }>("/api/groups");
+  const { data: campaigns, refetch: refetchCampaigns } = useFetch<CampaignOption[]>("/api/campaigns");
   const { data: telegramStatus } =
     useFetch<TelegramStatusInfo>("/api/settings/telegram");
+  const [createSenderOpen, setCreateSenderOpen] = useState(false);
 
   // Preselect first sender for a new workflow when loaded
   const effectiveSenderId =
@@ -498,6 +501,7 @@ function BuilderInner({
         onName={setName}
         senderId={effectiveSenderId}
         onSenderId={setSenderId}
+        onQuickCreateSender={() => setCreateSenderOpen(true)}
         senders={senderOptions}
         enabled={enabled}
         onEnabled={setEnabled}
@@ -587,16 +591,30 @@ function BuilderInner({
             forms={formOptions}
             groups={groupOptions}
             campaigns={campaignOptions}
+            senders={senderOptions}
+            defaultSenderId={effectiveSenderId}
             telegramStatus={telegramStatus}
             updateNodeData={updateNodeData}
             onDeleteNode={deleteNode}
             onAddNode={addNode}
             onConnectNodes={connectNodes}
             onDisconnectEdge={disconnectEdge}
+            onRefreshForms={refetchForms}
+            onRefreshGroups={refetchGroups}
+            onRefreshCampaigns={refetchCampaigns}
             hasTrigger={hasTrigger}
           />
         </div>
       </div>
+
+      <QuickCreateSenderDialog
+        open={createSenderOpen}
+        onOpenChange={setCreateSenderOpen}
+        onCreated={(created) => {
+          refetchSenders();
+          setSenderId(created.id);
+        }}
+      />
     </div>
   );
 }
@@ -606,6 +624,7 @@ function TopBar({
   onName,
   senderId,
   onSenderId,
+  onQuickCreateSender,
   senders,
   enabled,
   onEnabled,
@@ -618,6 +637,7 @@ function TopBar({
   onName: (v: string) => void;
   senderId: string;
   onSenderId: (v: string) => void;
+  onQuickCreateSender: () => void;
   senders: Sender[];
   enabled: boolean;
   onEnabled: (v: boolean) => void;
@@ -648,26 +668,33 @@ function TopBar({
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex items-center gap-2">
           <Send className="size-3.5 text-muted-foreground" />
-          <Select value={senderId} onValueChange={onSenderId}>
+          <Select
+            value={senderId}
+            onValueChange={(v) => {
+              if (v === "__create_sender__") {
+                onQuickCreateSender();
+                return;
+              }
+              onSenderId(v);
+            }}
+          >
             <SelectTrigger size="sm" className="h-8 w-52">
               <SelectValue
                 placeholder={
-                  senders.length === 0 ? "No senders" : "Pick sender"
+                  senders.length === 0 ? "No senders — add one" : "Pick sender"
                 }
               />
             </SelectTrigger>
             <SelectContent>
-              {senders.length === 0 ? (
-                <SelectItem value="_none" disabled>
-                  Add a sender first
+              {senders.map((s) => (
+                <SelectItem key={s.id} value={s.id}>
+                  {s.fromName} — {s.email}
                 </SelectItem>
-              ) : (
-                senders.map((s) => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {s.fromName} — {s.email}
-                  </SelectItem>
-                ))
-              )}
+              ))}
+              <SelectSeparator />
+              <SelectItem value="__create_sender__" className="font-medium text-primary">
+                + Add new Gmail sender…
+              </SelectItem>
             </SelectContent>
           </Select>
         </div>

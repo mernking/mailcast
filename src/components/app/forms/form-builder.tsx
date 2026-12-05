@@ -1,6 +1,19 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useDraggable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { toast } from "sonner";
 import {
   AlignLeft,
@@ -211,6 +224,38 @@ function uniqueFieldKey(base: string, existing: FormField[]): string {
   return `${base}_${i}`;
 }
 
+function PaletteFieldTile({
+  item,
+  onAdd,
+}: {
+  item: (typeof ELEMENT_PALETTE)[number];
+  onAdd: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `palette:${item.type}`,
+    data: { fromPalette: true, fieldType: item.type },
+  });
+  const Icon = item.icon;
+
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      onClick={onAdd}
+      {...attributes}
+      {...listeners}
+      title={`${item.hint} — click or drag onto form`}
+      className={cn(
+        "flex items-center gap-2 rounded-lg border bg-background px-2.5 py-2 text-left transition-colors hover:border-foreground/50 hover:bg-muted/30 cursor-grab active:cursor-grabbing",
+        isDragging && "opacity-40"
+      )}
+    >
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="text-xs font-medium truncate">{item.label}</span>
+    </button>
+  );
+}
+
 export function FormBuilder({ formId, onClose, onSaved }: FormBuilderProps) {
   const open = formId !== null;
   const isNew = formId === "new";
@@ -372,6 +417,12 @@ function FormStudioInner({
   const [saveTplOpen, setSaveTplOpen] = useState(false);
   const [tplName, setTplName] = useState("");
   const [savingTpl, setSavingTpl] = useState(false);
+  const [activeDragLabel, setActiveDragLabel] = useState<string | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
 
   const pushSnapshot = useCallback(
     (curr: StudioSnapshot) => {
@@ -419,7 +470,10 @@ function FormStudioInner({
   );
 
   // Field operations
-  const addFieldOfType = (preset: (typeof ELEMENT_PALETTE)[number]) => {
+  const addFieldOfType = (
+    preset: (typeof ELEMENT_PALETTE)[number],
+    atIndex?: number
+  ) => {
     const key = uniqueFieldKey(preset.defaultName, fields);
     const nextField: FormField = {
       id: `f_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
@@ -431,11 +485,70 @@ function FormStudioInner({
       options: preset.type === "select" ? ["Option A", "Option B"] : undefined,
       width: "full",
     };
-    const nextFields = [...fields, nextField];
+    const nextFields = [...fields];
+    const insertIdx =
+      typeof atIndex === "number" && atIndex >= 0 && atIndex <= nextFields.length
+        ? atIndex
+        : nextFields.length;
+    nextFields.splice(insertIdx, 0, nextField);
     commitChange({ fields: nextFields });
-    setSelected({ kind: "field", index: nextFields.length - 1 });
+    setSelected({ kind: "field", index: insertIdx });
     setInspectorTab("element");
     setShowSubmitted(false);
+  };
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const dragData = event.active.data.current as
+      | { fromPalette?: boolean; fieldType?: FieldType }
+      | undefined;
+    if (dragData?.fromPalette && dragData.fieldType) {
+      const found = ELEMENT_PALETTE.find((p) => p.type === dragData.fieldType);
+      setActiveDragLabel(found ? `Add ${found.label}` : "Add field");
+      return;
+    }
+    const idx = fields.findIndex(
+      (f, i) => (f.id || `f_${i}_${f.name}`) === event.active.id
+    );
+    const dragged = idx >= 0 ? fields[idx] : null;
+    setActiveDragLabel(dragged ? dragged.label || dragged.name : "Move field");
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    setActiveDragLabel(null);
+    const { active, over } = event;
+    if (!over) return;
+
+    const dragData = active.data.current as
+      | { fromPalette?: boolean; fieldType?: FieldType }
+      | undefined;
+    if (dragData?.fromPalette && dragData.fieldType) {
+      const preset = ELEMENT_PALETTE.find((p) => p.type === dragData.fieldType);
+      if (!preset) return;
+      if (over.id === "form-fields-dropzone") {
+        addFieldOfType(preset, fields.length);
+      } else {
+        const overIdx = fields.findIndex(
+          (f, i) => (f.id || `f_${i}_${f.name}`) === over.id
+        );
+        addFieldOfType(preset, overIdx >= 0 ? overIdx + 1 : fields.length);
+      }
+      return;
+    }
+
+    if (active.id !== over.id) {
+      const oldIndex = fields.findIndex(
+        (f, i) => (f.id || `f_${i}_${f.name}`) === active.id
+      );
+      const newIndex = fields.findIndex(
+        (f, i) => (f.id || `f_${i}_${f.name}`) === over.id
+      );
+      if (oldIndex !== -1 && newIndex !== -1) {
+        const reordered = arrayMove(fields, oldIndex, newIndex);
+        commitChange({ fields: reordered });
+        setSelected({ kind: "field", index: newIndex });
+        setInspectorTab("element");
+      }
+    }
   };
 
   const updateField = (idx: number, patch: Partial<FormField>) => {
@@ -887,6 +1000,12 @@ function FormStudioInner({
       </div>
 
       {/* Main 3-Pane Studio */}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+      >
       <div className="flex flex-1 flex-col lg:flex-row gap-3 min-h-0">
         {/* LEFT PANE: Elements & Templates */}
         <div className="w-full lg:w-[276px] shrink-0 rounded-xl border bg-card overflow-hidden flex flex-col max-h-[340px] lg:max-h-none lg:h-full">
@@ -931,27 +1050,22 @@ function FormStudioInner({
 
                 {/* Input Field Palette */}
                 <div className="space-y-2">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    Add Input Field
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Add Input Field
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      Drag or click
+                    </span>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {ELEMENT_PALETTE.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <button
-                          key={item.type}
-                          type="button"
-                          onClick={() => addFieldOfType(item)}
-                          title={item.hint}
-                          className="flex items-center gap-2 rounded-lg border bg-background px-2.5 py-2 text-left transition-colors hover:border-foreground/50 hover:bg-muted/30"
-                        >
-                          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span className="text-xs font-medium truncate">
-                            {item.label}
-                          </span>
-                        </button>
-                      );
-                    })}
+                    {ELEMENT_PALETTE.map((item) => (
+                      <PaletteFieldTile
+                        key={item.type}
+                        item={item}
+                        onAdd={() => addFieldOfType(item)}
+                      />
+                    ))}
                   </div>
                 </div>
 
@@ -1256,10 +1370,21 @@ function FormStudioInner({
             onTagsToAdd={setTagsToAdd}
             onLinkMode={setLinkMode}
             onLinkedWorkflowId={(id) => setWorkflowOverride(id)}
+            onRefreshGroups={refetchGroups}
+            onRefreshWorkflows={refetchWorkflows}
             onCloseStudio={onClose}
           />
         </div>
       </div>
+
+      <DragOverlay>
+        {activeDragLabel ? (
+          <div className="rounded-lg border bg-background px-3 py-1.5 text-xs font-medium shadow-md">
+            {activeDragLabel}
+          </div>
+        ) : null}
+      </DragOverlay>
+      </DndContext>
 
       {/* Save Template Dialog */}
       <Dialog open={saveTplOpen} onOpenChange={setSaveTplOpen}>

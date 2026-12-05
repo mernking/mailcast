@@ -8,7 +8,7 @@ import { resolveDatabaseUrl } from './database-url.ts'
 // instance can reject them at runtime; tagging the cache with a schema
 // version lets us invalidate it on the next module eval without restarting
 // the dev server.
-const PRISMA_CACHE_VERSION = 'auth-blog-3'
+const PRISMA_CACHE_VERSION = 'auth-blog-4-unsub'
 
 // Rewrite Supabase direct URLs to the pooler, which works from hosting platforms.
 const databaseUrl = resolveDatabaseUrl(process.env.DATABASE_URL)
@@ -53,6 +53,7 @@ function createMockPrisma(): PrismaClient {
       trackingOpen: [],
       trackingEvent: [],
       emailTemplate: [],
+      unsubscribeRecord: [],
       adminUser: [
         {
           id: 'mock-admin-1',
@@ -167,6 +168,10 @@ function createMockPrisma(): PrismaClient {
     if (include.workflow) {
       const w = getRows('workflow').find((x) => x.id === row.workflowId) ?? null
       out.workflow = w ? applySelect(w, (include.workflow as Row)?.select as Row | undefined) : null
+    }
+    if (include.campaign) {
+      const camp = getRows('campaign').find((x) => x.id === row.campaignId) ?? null
+      out.campaign = camp ? applySelect(camp, (include.campaign as Row)?.select as Row | undefined) : null
     }
     return out
   }

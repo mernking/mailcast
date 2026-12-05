@@ -22,6 +22,8 @@ import { fmtDate } from "./use-api";
 interface StatsResponse {
   totalContacts: number;
   activeContacts: number;
+  unsubscribedContacts: number;
+  unsubscribeReasons: Array<{ reason: string; count: number }>;
   totalCampaigns: number;
   sentCampaigns: number;
   totalEmailsSent: number;
@@ -63,7 +65,7 @@ export function Overview() {
               <StatCard
                 label="Total contacts"
                 value={stats?.totalContacts ?? 0}
-                hint={`${stats?.activeContacts ?? 0} active`}
+                hint={`${stats?.activeContacts ?? 0} active · ${stats?.unsubscribedContacts ?? 0} unsubscribed`}
                 icon={Users}
               />
               <StatCard
@@ -156,6 +158,42 @@ export function Overview() {
           />
         )}
       </section>
+
+      {stats && stats.unsubscribeReasons && stats.unsubscribeReasons.length > 0 && (
+        <section className="bg-card border rounded-2xl p-5 flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h4 className="font-medium text-foreground">Unsubscribe reasons</h4>
+              <p className="text-xs text-muted-foreground">
+                Feedback submitted by subscribers who opted out ({stats.unsubscribedContacts} total unsubscribed).
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="rounded-full"
+              onClick={() => router.push("/dashboard/contacts")}
+            >
+              View contacts <ArrowRight className="size-3.5" />
+            </Button>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {stats.unsubscribeReasons.map((item) => (
+              <div
+                key={item.reason}
+                className="flex items-center justify-between gap-3 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-sm"
+              >
+                <span className="truncate text-foreground" title={item.reason}>
+                  {item.reason}
+                </span>
+                <span className="font-mono text-xs font-medium text-muted-foreground shrink-0">
+                  {item.count}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="bg-muted rounded-2xl p-5 flex flex-col gap-2">
         <h4 className="font-medium text-foreground">Gmail sending limits</h4>

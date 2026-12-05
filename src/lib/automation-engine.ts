@@ -114,6 +114,8 @@ export interface SendEmailInput {
     fromName: string;
     passwordEnc: string;
   };
+  contactId?: string;
+  campaignId?: string;
   to: string;
   name?: string | null;
   subject: string;
@@ -634,6 +636,8 @@ export function createAutomationEngine(deps: AutomationDeps) {
             fromName: en.workflow.sender.fromName,
             passwordEnc: en.workflow.sender.passwordEnc,
           },
+          contactId: en.contact.id,
+          campaignId: data.campaignId,
           to: en.contact.email,
           name: en.contact.name,
           subject,
