@@ -1,10 +1,49 @@
 {
   "name": "mailcast",
-  "version": "0.0.1",
-  "private": true,
+  "version": "0.1.0",
+  "description": "Self-hosted Gmail newsletter studio, visual form builder, and multi-channel automation CLI",
+  "license": "MIT",
+  "keywords": [
+    "mailcast",
+    "newsletter",
+    "gmail",
+    "smtp",
+    "email-marketing",
+    "automation",
+    "cli"
+  ],
+  "bin": {
+    "mailcast": "./bin/mailcast.mjs"
+  },
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "files": [
+    "bin/",
+    "prisma/",
+    "public/",
+    "!public/assets/aistudio/**",
+    "src/",
+    ".next/",
+    "!.next/cache/**",
+    "!.next/dev/**",
+    "!.next/standalone/**",
+    "!**/.env",
+    "!**/.env.*",
+    "next.config.mjs",
+    "postcss.config.mjs",
+    "components.json",
+    "scripts/seed-admin.mjs",
+    "scripts/load-env.mjs",
+    ".env.example",
+    "README.md"
+  ],
   "scripts": {
     "dev": "next dev -p 3000 -H 0.0.0.0",
     "build": "prisma generate && next build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/",
+    "build:npm": "node -e \"const fs=require('fs'); for (const d of ['.next/standalone','.next/cache','.next/dev']) fs.rmSync(d,{recursive:true,force:true})\" && MAILCAST_NEXT_OUTPUT=standard prisma generate && MAILCAST_NEXT_OUTPUT=standard next build && node -e \"const fs=require('fs'); fs.rmSync('.next/cache',{recursive:true,force:true})\"",
+    "postinstall": "prisma generate",
+    "prepack": "npm run build:npm",
     "start": "NODE_ENV=production node .next/standalone/server.js",
     "lint": "eslint .",
     "test": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --test tests/unit/*.test.ts",

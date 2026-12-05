@@ -9,14 +9,20 @@ import crypto from "crypto";
 const ALGO = "aes-256-gcm";
 const IV_LEN = 12;
 
+const globalForCrypto = globalThis as unknown as {
+  __mailcastEphemeralEncKey?: Buffer;
+};
+
 function getKey(): Buffer {
   const raw = process.env.ENCRYPTION_KEY;
   if (raw) {
     const buf = Buffer.from(raw, "hex");
     if (buf.length === 32) return buf;
   }
-  // Stable dev fallback derived from a fixed seed. Replace via env in prod.
-  return crypto.createHash("sha256").update("mailcast-dev-key-do-not-use-in-prod").digest();
+  if (!globalForCrypto.__mailcastEphemeralEncKey) {
+    globalForCrypto.__mailcastEphemeralEncKey = crypto.randomBytes(32);
+  }
+  return globalForCrypto.__mailcastEphemeralEncKey;
 }
 
 export function encrypt(plain: string): string {

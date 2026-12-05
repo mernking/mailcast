@@ -1,4 +1,7 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
 import { resolveDatabaseUrl } from './database-url.ts'
@@ -33,41 +36,156 @@ if (
 
 type Row = Record<string, unknown>
 
-function createMockPrisma(): PrismaClient {
-  if (!globalForPrisma.__mockStore) {
-    const devAdminHash = bcrypt.hashSync('jhon3:16FGLW', 10)
-    const now = new Date()
-    globalForPrisma.__mockStore = {
-      senderAccount: [],
-      contact: [],
-      campaign: [],
-      campaignRecipient: [],
-      form: [],
-      formSubmission: [],
-      contactGroup: [],
-      contactGroupAssignment: [],
-      workflow: [],
-      automationEnrollment: [],
-      setting: [],
-      trackingToken: [],
-      trackingOpen: [],
-      trackingEvent: [],
-      emailTemplate: [],
-      unsubscribeRecord: [],
-      adminUser: [
-        {
-          id: 'mock-admin-1',
-          email: 'admin@mailcast.local',
-          name: 'Administrator',
-          passwordHash: devAdminHash,
-          createdAt: now,
-          updatedAt: now,
-        },
-      ],
-      adminSession: [],
+const DATE_FIELDS = new Set([
+  'createdAt',
+  'updatedAt',
+  'sentAt',
+  'dueAt',
+  'expiresAt',
+  'publishedAt',
+  'unsubscribedAt',
+])
+
+const STORE_TABLES = [
+  'senderAccount',
+  'contact',
+  'campaign',
+  'campaignRecipient',
+  'form',
+  'formSubmission',
+  'contactGroup',
+  'contactGroupAssignment',
+  'workflow',
+  'automationEnrollment',
+  'setting',
+  'trackingToken',
+  'trackingOpen',
+  'trackingEvent',
+  'emailTemplate',
+  'unsubscribeRecord',
+  'adminUser',
+  'adminSession',
+] as const
+
+function resolveLocalDataFilePath(): string | null {
+  if (process.env.MAILCAST_IN_MEMORY === '1' || process.env.NODE_ENV === 'test') {
+    return null
+  }
+  if (process.env.MAILCAST_DATA_FILE?.trim()) {
+    return path.resolve(process.env.MAILCAST_DATA_FILE.trim())
+  }
+  const homeDir =
+    process.env.MAILCAST_HOME?.trim() || path.join(os.homedir(), '.mailcast')
+  return path.join(homeDir, 'data.json')
+}
+
+function emptyStore(): Record<string, Row[]> {
+  const store: Record<string, Row[]> = {}
+  for (const key of STORE_TABLES) {
+    store[key] = []
+  }
+  return store
+}
+
+function reviveRowDates(row: Row): Row {
+  const out: Row = { ...row }
+  for (const field of DATE_FIELDS) {
+    const val = out[field]
+    if (typeof val === 'string') {
+      const parsed = new Date(val)
+      if (!Number.isNaN(parsed.getTime())) {
+        out[field] = parsed
+      }
     }
   }
+  return out
+}
+
+function loadLocalStore(filePath: string | null): Record<string, Row[]> {
+  const base = emptyStore()
+  if (!filePath) return base
+  try {
+    if (!fs.existsSync(filePath)) return base
+    const raw = fs.readFileSync(filePath, 'utf8')
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object') return base
+    for (const key of STORE_TABLES) {
+      if (Array.isArray(parsed[key])) {
+        base[key] = (parsed[key] as Row[]).map(reviveRowDates)
+      }
+    }
+  } catch (err) {
+    console.warn('[MailCast] Failed to read local store, starting fresh:', err)
+  }
+  return base
+}
+
+function saveLocalStore(filePath: string | null, store: Record<string, Row[]>): void {
+  if (!filePath) return
+  try {
+    const dir = path.dirname(filePath)
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600 })
+    fs.renameSync(tmp, filePath)
+  } catch (err) {
+    console.warn('[MailCast] Failed to persist local store:', err)
+  }
+}
+
+function syncConfiguredAdmin(
+  store: Record<string, Row[]>,
+  filePath: string | null
+): void {
+  const cliEmail = process.env.MAILCAST_ADMIN_EMAIL?.trim().toLowerCase()
+  const cliHash = process.env.MAILCAST_ADMIN_PASSWORD_HASH?.trim()
+  const now = new Date()
+
+  if (cliEmail && cliHash) {
+    const existing = store.adminUser.find((u) => u.email === cliEmail)
+    if (existing) {
+      if (existing.passwordHash !== cliHash) {
+        existing.passwordHash = cliHash
+        existing.updatedAt = now
+        saveLocalStore(filePath, store)
+      }
+    } else {
+      store.adminUser.push({
+        id: crypto.randomUUID(),
+        email: cliEmail,
+        name: 'Administrator',
+        passwordHash: cliHash,
+        createdAt: now,
+        updatedAt: now,
+      })
+      saveLocalStore(filePath, store)
+    }
+    return
+  }
+
+  const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase()
+  const envPass = process.env.ADMIN_PASSWORD
+  if (envEmail && envPass && store.adminUser.length === 0) {
+    store.adminUser.push({
+      id: crypto.randomUUID(),
+      email: envEmail,
+      name: 'Administrator',
+      passwordHash: bcrypt.hashSync(envPass, 10),
+      createdAt: now,
+      updatedAt: now,
+    })
+    saveLocalStore(filePath, store)
+  }
+}
+
+function createMockPrisma(): PrismaClient {
+  const dataFilePath = resolveLocalDataFilePath()
+  if (!globalForPrisma.__mockStore) {
+    globalForPrisma.__mockStore = loadLocalStore(dataFilePath)
+  }
   const store = globalForPrisma.__mockStore
+  syncConfiguredAdmin(store, dataFilePath)
+  const persist = () => saveLocalStore(dataFilePath, store)
 
   const getRows = (model: string): Row[] => {
     if (!store[model]) store[model] = []
@@ -116,6 +234,12 @@ function createMockPrisma(): PrismaClient {
         }
         if ('lt' in ops && ops.lt instanceof Date) {
           if (!(val instanceof Date) || val.getTime() >= ops.lt.getTime()) return false
+        }
+        if ('gte' in ops && ops.gte instanceof Date) {
+          if (!(val instanceof Date) || val.getTime() < ops.gte.getTime()) return false
+        }
+        if ('gt' in ops && ops.gt instanceof Date) {
+          if (!(val instanceof Date) || val.getTime() <= ops.gt.getTime()) return false
         }
       } else if (val !== cond) {
         return false
@@ -315,6 +439,7 @@ function createMockPrisma(): PrismaClient {
       }
       const row: Row = { ...defaultsFor(model), ...data }
       getRows(model).push(row)
+      persist()
       const enriched = enrichRow(model, row, args.include as Row | undefined)
       return args.select ? applySelect(enriched, args.select as Row) : enriched
     },
@@ -323,6 +448,7 @@ function createMockPrisma(): PrismaClient {
       for (const item of list) {
         getRows(model).push({ ...defaultsFor(model), ...item })
       }
+      if (list.length > 0) persist()
       return { count: list.length }
     },
     update: async (args: Row) => {
@@ -331,6 +457,7 @@ function createMockPrisma(): PrismaClient {
       if (idx === -1) throw new Error(`${model} record not found`)
       const updated = applyUpdateData(rows[idx], (args.data ?? {}) as Row)
       rows[idx] = updated
+      persist()
       const enriched = enrichRow(model, updated, args.include as Row | undefined)
       return args.select ? applySelect(enriched, args.select as Row) : enriched
     },
@@ -343,6 +470,7 @@ function createMockPrisma(): PrismaClient {
           count++
         }
       }
+      if (count > 0) persist()
       return { count }
     },
     upsert: async (args: Row) => {
@@ -350,6 +478,7 @@ function createMockPrisma(): PrismaClient {
       const idx = rows.findIndex((r) => matchesWhere(r, args.where as Row | undefined))
       if (idx !== -1) {
         rows[idx] = applyUpdateData(rows[idx], (args.update ?? {}) as Row)
+        persist()
         const enriched = enrichRow(model, rows[idx], args.include as Row | undefined)
         return args.select ? applySelect(enriched, args.select as Row) : enriched
       }
@@ -364,6 +493,7 @@ function createMockPrisma(): PrismaClient {
       const idx = rows.findIndex((r) => matchesWhere(r, args.where as Row | undefined))
       if (idx === -1) throw new Error(`${model} record not found`)
       const [removed] = rows.splice(idx, 1)
+      persist()
       return removed
     },
     deleteMany: async (args: Row = {}) => {
@@ -371,6 +501,7 @@ function createMockPrisma(): PrismaClient {
       const kept = rows.filter((r) => !matchesWhere(r, args.where as Row | undefined))
       const count = rows.length - kept.length
       store[model] = kept
+      if (count > 0) persist()
       return { count }
     },
   })

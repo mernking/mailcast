@@ -4,6 +4,7 @@ import { SESSION_COOKIE, verifySessionToken } from "@/lib/session-token";
 /** Routes that must stay reachable without a dashboard session. */
 const PUBLIC_API = [
   /^\/api\/auth\/login$/,
+  /^\/api\/auth\/setup$/,
   /^\/api\/auth\/session$/,
   /^\/api\/public\//,
   /^\/api\/t\//,

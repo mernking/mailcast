@@ -4,10 +4,21 @@ import { SignJWT, jwtVerify } from "jose";
 export const SESSION_COOKIE = "mailcast_session";
 export const SESSION_MAX_AGE = 60 * 60 * 24 * 7; // 7 days
 
+const globalForToken = globalThis as unknown as {
+  __mailcastEphemeralAuthKey?: Uint8Array;
+};
+
 function secretKey(): Uint8Array {
-  const secret =
-    process.env.AUTH_SECRET || "mailcast-dev-auth-secret-do-not-use-in-prod";
-  return new TextEncoder().encode(secret);
+  const secret = process.env.AUTH_SECRET?.trim();
+  if (secret) {
+    return new TextEncoder().encode(secret);
+  }
+  if (!globalForToken.__mailcastEphemeralAuthKey) {
+    const buf = new Uint8Array(32);
+    crypto.getRandomValues(buf);
+    globalForToken.__mailcastEphemeralAuthKey = buf;
+  }
+  return globalForToken.__mailcastEphemeralAuthKey;
 }
 
 export function signSessionToken(userId: string, jti: string): Promise<string> {
