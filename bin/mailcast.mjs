@@ -436,13 +436,13 @@ async function startServer(homeDir, config, opts) {
       process.execPath,
       [nextBin, "build"],
       PKG_ROOT,
-      { ...serverEnv, MAILCAST_NEXT_OUTPUT: "standard" }
+      serverEnv
     );
   }
 
   let childCmd = process.execPath;
   let childArgs;
-  if (fs.existsSync(standaloneServer) && fs.existsSync(standaloneNext)) {
+  if (fs.existsSync(standaloneServer)) {
     childArgs = [standaloneServer];
   } else {
     childArgs = [nextBin, "start", "-p", String(port), "-H", host];
