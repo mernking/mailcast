@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,26 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PKG_ROOT = path.resolve(__dirname, "..");
+const require = createRequire(import.meta.url);
+
+function resolvePkgFile(specifier) {
+  try {
+    return require.resolve(specifier);
+  } catch {
+    return null;
+  }
+}
+
+function hasGeneratedPrismaClient() {
+  if (resolvePkgFile(".prisma/client/index.js")) return true;
+  const clientPkg = resolvePkgFile("@prisma/client/package.json");
+  if (!clientPkg) return false;
+  const candidate = path.resolve(
+    path.dirname(clientPkg),
+    "../../.prisma/client/index.js"
+  );
+  return fs.existsSync(candidate);
+}
 
 function readVersion() {
   try {
@@ -269,9 +290,10 @@ function probeSession(port, host = "127.0.0.1") {
   });
 }
 
-async function waitForServer(port, host, timeoutMs = 60000) {
+async function waitForServer(port, host, shouldAbort, timeoutMs = 60000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
+    if (shouldAbort?.()) return false;
     const status = await probeSession(port, host);
     if (status.isMailcast) return true;
     await new Promise((r) => setTimeout(r, 250));
@@ -297,11 +319,18 @@ function runCommandSync(cmd, args, cwd, env) {
 
 async function syncPostgresAdmin(databaseUrl, email, passwordHash) {
   if (!databaseUrl || !email || !passwordHash) return;
-  const prismaCli = path.join(PKG_ROOT, "node_modules", "prisma", "build", "index.js");
-  if (fs.existsSync(prismaCli)) {
+  const prismaCli = resolvePkgFile("prisma/build/index.js");
+  if (prismaCli) {
     await runCommandSync(
       process.execPath,
-      [prismaCli, "db", "push", "--skip-generate"],
+      [
+        prismaCli,
+        "db",
+        "push",
+        "--skip-generate",
+        "--schema",
+        path.join(PKG_ROOT, "prisma", "schema.prisma"),
+      ],
       PKG_ROOT,
       { ...process.env, DATABASE_URL: databaseUrl }
     );
@@ -387,17 +416,16 @@ async function startServer(homeDir, config, opts) {
   }
 
   const serverEnv = buildServerEnv({ config, homeDir, port, host });
-  const prismaBin = path.join(PKG_ROOT, "node_modules", "prisma", "build", "index.js");
-  const prismaClientIndex = path.join(
-    PKG_ROOT,
-    "node_modules",
-    ".prisma",
-    "client",
-    "index.js"
-  );
-  if (!fs.existsSync(prismaClientIndex) && fs.existsSync(prismaBin)) {
+  const schemaPath = path.join(PKG_ROOT, "prisma", "schema.prisma");
+  const prismaBin = resolvePkgFile("prisma/build/index.js");
+  if (!hasGeneratedPrismaClient() && prismaBin) {
     console.log("Initializing MailCast database client...");
-    await runCommandSync(process.execPath, [prismaBin, "generate"], PKG_ROOT, serverEnv);
+    await runCommandSync(
+      process.execPath,
+      [prismaBin, "generate", "--schema", schemaPath],
+      PKG_ROOT,
+      serverEnv
+    );
   }
 
   if (config?.databaseUrl && config?.adminPasswordHash) {
@@ -425,28 +453,35 @@ async function startServer(homeDir, config, opts) {
     "next"
   );
   const buildIdFile = path.join(PKG_ROOT, ".next", "BUILD_ID");
-  const nextBin = path.join(PKG_ROOT, "node_modules", "next", "dist", "bin", "next");
+  const nextBin = resolvePkgFile("next/dist/bin/next");
+  if (!nextBin && !(fs.existsSync(standaloneServer) && fs.existsSync(standaloneNext))) {
+    console.error("Next.js runtime binary could not be located.");
+    process.exit(1);
+  }
 
   if (!fs.existsSync(buildIdFile)) {
     console.log("Preparing MailCast build for first run...");
-    if (fs.existsSync(prismaBin)) {
-      await runCommandSync(process.execPath, [prismaBin, "generate"], PKG_ROOT, serverEnv);
+    if (prismaBin) {
+      await runCommandSync(
+        process.execPath,
+        [prismaBin, "generate", "--schema", schemaPath],
+        PKG_ROOT,
+        serverEnv
+      );
     }
     await runCommandSync(
       process.execPath,
-      [nextBin, "build"],
+      [nextBin, "build", "--webpack"],
       PKG_ROOT,
-      serverEnv
+      { ...serverEnv, MAILCAST_NEXT_OUTPUT: "standard" }
     );
   }
 
-  let childCmd = process.execPath;
-  let childArgs;
-  if (fs.existsSync(standaloneServer)) {
-    childArgs = [standaloneServer];
-  } else {
-    childArgs = [nextBin, "start", "-p", String(port), "-H", host];
-  }
+  const childCmd = process.execPath;
+  const childArgs =
+    fs.existsSync(standaloneServer) && fs.existsSync(standaloneNext)
+      ? [standaloneServer]
+      : [nextBin, "start", "-p", String(port), "-H", host];
 
   console.log(`Starting MailCast on http://${browserHost}:${port} ...`);
   const child = spawn(childCmd, childArgs, {
@@ -456,14 +491,29 @@ async function startServer(homeDir, config, opts) {
     shell: false,
   });
 
-  child.stdout?.on("data", (chunk) => {
+  let childExited = false;
+  let childExitCode = null;
+  const recentLogs = [];
+  const pushLog = (chunk) => {
     const text = chunk.toString();
+    for (const line of text.split(/\r?\n/)) {
+      if (line.trim()) {
+        recentLogs.push(line);
+        if (recentLogs.length > 30) recentLogs.shift();
+      }
+    }
+    return text;
+  };
+
+  child.stdout?.on("data", (chunk) => {
+    const text = pushLog(chunk);
     if (text.toLowerCase().includes("error")) {
       process.stderr.write(text);
     }
   });
   child.stderr?.on("data", (chunk) => {
-    process.stderr.write(chunk.toString());
+    const text = pushLog(chunk);
+    process.stderr.write(text);
   });
 
   const stopChild = () => {
@@ -475,15 +525,33 @@ async function startServer(homeDir, config, opts) {
   process.on("SIGTERM", stopChild);
 
   child.on("exit", (code) => {
-    process.exit(code ?? 0);
+    childExited = true;
+    childExitCode = code ?? 1;
+    if (readyReached) {
+      process.exit(code ?? 0);
+    }
   });
 
-  const ready = await waitForServer(port, host, 60000);
+  let readyReached = false;
+  const ready = await waitForServer(port, host, () => childExited, 60000);
   if (!ready) {
-    console.error("MailCast server did not become ready within 60 seconds.");
-    stopChild();
+    if (childExited) {
+      console.error(
+        `MailCast server exited unexpectedly (code ${childExitCode}).`
+      );
+    } else {
+      console.error("MailCast server did not become ready within 60 seconds.");
+      stopChild();
+    }
+    if (recentLogs.length > 0) {
+      console.error("Last server output:");
+      for (const l of recentLogs.slice(-10)) {
+        console.error(`  ${l}`);
+      }
+    }
     process.exit(1);
   }
+  readyReached = true;
 
   console.log("");
   console.log(`  MailCast is ready!`);

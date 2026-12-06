@@ -5,6 +5,7 @@ node_modules/
 !.env.example
 .next/cache/
 .next/dev/
+.next/standalone/
 .claude/
 .z-ai-config/
 skills/
