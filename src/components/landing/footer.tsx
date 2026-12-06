@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Github, Mail, Send } from "lucide-react";
 import { Logo } from "./logo";
 
 const FOOTER_LINKS: { label: string; href: string }[] = [
@@ -78,10 +79,41 @@ export function Footer() {
         </div>
 
         <div className="mt-10 flex flex-col items-start justify-between gap-3 border-t border-border pt-6 text-xs text-muted-foreground sm:flex-row sm:items-center">
-          <p>&copy; 2026 MailCast. Self-hosted &amp; free as in freedom.</p>
-          <p className="text-muted-foreground/80">
-            Built for creators who own their audience.
-          </p>
+          <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center">
+            <p>&copy; 2026 MailCast. Self-hosted &amp; free as in freedom.</p>
+            <p className="text-muted-foreground/80">
+              Built for creators who own their audience.
+            </p>
+          </div>
+          <div className="flex items-center gap-4">
+            <a
+              href="https://github.com/mernking/mailcast"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-muted-foreground/80 hover:text-foreground transition-colors"
+              aria-label="GitHub"
+            >
+              <Github className="size-5" />
+            </a>
+            <a
+              href="https://github.com/mernking/mailcast/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-muted-foreground/80 hover:text-foreground transition-colors"
+              aria-label="Issues"
+            >
+              <Mail className="size-5" />
+            </a>
+            <a
+              href="https://github.com/mernking/mailcast/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-muted-foreground/80 hover:text-foreground transition-colors"
+              aria-label="Releases"
+            >
+              <Send className="size-5" />
+            </a>
+          </div>
         </div>
       </div>
     </footer>

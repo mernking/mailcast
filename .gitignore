@@ -55,4 +55,5 @@ server.log
 docs/superpowers/specs/
 .env copy backup
 docs/
+!src/app/docs/
 .env

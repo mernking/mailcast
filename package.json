@@ -27,7 +27,6 @@
     ".next/",
     "!.next/cache/**",
     "!.next/dev/**",
-    "!.next/standalone/**",
     "!**/.env",
     "!**/.env.*",
     "next.config.mjs",

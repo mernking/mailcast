@@ -1,6 +1,15 @@
 # MailCast
 
+![](image.png)
+
 Self-hosted Gmail newsletter studio, drag-and-drop form builder, public blog archive, and multi-channel automation workspace — runnable as a single CLI command.
+
+[![npm version](https://img.shields.io/npm/v/mailcast?label=version)](https://www.npmjs.com/package/mailcast)
+[![npm downloads](https://img.shields.io/npm/dm/mailcast)](https://www.npmjs.com/package/mailcast)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/mernking/mailcast?style=social)](https://github.com/mernking/mailcast/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/mernking/mailcast?style=social)](https://github.com/mernking/mailcast/network/members)
+[![GitHub issues](https://img.shields.io/github/issues/mernking/mailcast)](https://github.com/mernking/mailcast/issues)
 
 ## Quick Start
 
@@ -21,12 +30,14 @@ On first launch, `mailcast` opens an interactive configuration wizard in your te
 
 ## CLI Commands
 
-- `mailcast` — Run first-time setup (if needed), start MailCast on port `26474`, and open your browser.
-- `mailcast config` — Update admin email, password, port, or PostgreSQL connection string.
-- `mailcast status` — Show saved configuration path, port, storage mode, and server status.
-- `mailcast --port 3100` — Start on a custom port.
-- `mailcast --no-open` — Start without launching a browser window.
-- `mailcast --host 0.0.0.0` — Listen on all network interfaces.
+| Command | Description |
+|---------|-------------|
+| `mailcast` | Run first-time setup (if needed), start MailCast on port `26474`, and open your browser |
+| `mailcast config` | Update admin email, password, port, or PostgreSQL connection string |
+| `mailcast status` | Show saved configuration path, port, storage mode, and server status |
+| `mailcast --port 3100` | Start on a custom port |
+| `mailcast --no-open` | Start without launching a browser window |
+| `mailcast --host 0.0.0.0` | Listen on all network interfaces |
 
 ## Features
 
@@ -35,3 +46,28 @@ On first launch, `mailcast` opens an interactive configuration wizard in your te
 - **Public Blog (`/blog`)**: Publish any newsletter to a clean public archive with merge tags and tracking pixels stripped.
 - **Unsubscribe Compliance**: Cryptographically signed `/unsubscribe` links, RFC 8058 one-click headers, and subscriber reason tracking.
 - **Automations & Telegram**: Visual workflow builder with scheduled cron triggers, delays, conditions, webhooks, and Telegram bot support.
+- **Multi-channel**: Email + Telegram broadcasts from a single workspace.
+
+## Documentation
+
+Full docs live at [`/docs`](/docs) in the running app, covering installation, CLI reference, Gmail SMTP setup, automations, forms, and the public blog archive.
+
+Or browse online: [docs](https://github.com/mernking/mailcast#readme)
+
+## Project History
+
+| Milestone | Description |
+|-----------|-------------|
+| Admin login, `/dashboard` routes, and public newsletter blog | Initial public release surface |
+| Mailcast delivery tracking | Campaign delivery and read tracking |
+| Normalize Supabase direct URL to pooler at runtime | Database connection hardening |
+| Fix login redirect loop caused by session hash mismatch | Auth reliability |
+
+## Support
+
+- File issues: [github.com/mernking/mailcast/issues](https://github.com/mernking/mailcast/issues)
+- Telegram: [t.me/mailcast](https://t.me/mailcast)
+
+---
+
+© 2026 MailCast. Self-hosted & free as in freedom.
