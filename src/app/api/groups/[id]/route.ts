@@ -135,7 +135,7 @@ export async function DELETE(
 ) {
   try {
     const { id } = await params;
-    // Cascade assignments explicitly (Prisma onDelete: Cascade does it too,
+    // Cascade assignments explicitly (database foreign keys also do this,
     // but being defensive here avoids surprises). The formId link is
     // SetNull on the schema, so forms keep working — just no longer fed.
     await db.contactGroup.delete({ where: { id } });

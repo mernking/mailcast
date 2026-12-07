@@ -162,7 +162,7 @@ export interface EnrollmentWithRelations {
   } | null;
 }
 
-/** Minimal database contract satisfied by both PrismaClient and unit-test fakes. */
+/** Minimal database contract satisfied by the Drizzle adapter and unit-test fakes. */
 export interface AutomationDb {
   workflow: {
     findMany(args: {

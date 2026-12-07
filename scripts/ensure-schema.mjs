@@ -1,0 +1,66 @@
+import { createClient } from "@libsql/client";
+import { Pool } from "pg";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import path from "node:path";
+import os from "node:os";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const url = process.env.DATABASE_URL || `file:${process.env.MAILCAST_DATA_FILE || path.join(process.env.MAILCAST_HOME || path.join(os.homedir(), ".mailcast"), "mailcast.db")}`;
+const requiredTables = [
+  "SenderAccount", "Contact", "Campaign", "UnsubscribeRecord", "CampaignRecipient",
+  "Form", "FormSubmission", "ContactGroup", "ContactGroupAssignment", "Workflow",
+  "AutomationEnrollment", "Setting", "TrackingToken", "TrackingOpen", "TrackingEvent",
+  "EmailTemplate", "AdminUser", "AdminSession",
+];
+
+function resolveUrl(raw) {
+  if (!raw || process.env.DATABASE_POOLER_URL) return process.env.DATABASE_POOLER_URL || raw;
+  try {
+    const parsed = new URL(raw);
+    const match = parsed.hostname.match(/^db\.([a-z0-9]+)\.supabase\.co$/i);
+    if (match) {
+      parsed.hostname = process.env.SUPABASE_POOLER_HOST || "aws-0-eu-west-1.pooler.supabase.com";
+      parsed.port = "5432";
+      parsed.username = `postgres.${match[1]}`;
+      return parsed.toString();
+    }
+  } catch {}
+  return raw;
+}
+
+const databaseUrl = resolveUrl(url);
+let existingTables;
+if (databaseUrl.startsWith("file:") || databaseUrl.startsWith("libsql:")) {
+  if (databaseUrl.startsWith("file:")) {
+    const dbPath = databaseUrl.slice("file:".length).split("?")[0];
+    if (dbPath && dbPath !== ":memory:") fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true, mode: 0o700 });
+  }
+  const client = createClient({ url: databaseUrl });
+  try {
+    const result = await client.execute("SELECT name FROM sqlite_master WHERE type = 'table'");
+    existingTables = new Set(result.rows.map((row) => String(row.name)));
+  } finally { client.close(); }
+} else {
+  const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 10_000 });
+  try {
+    const result = await pool.query("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()");
+    existingTables = new Set(result.rows.map((row) => row.table_name));
+  } finally { await pool.end(); }
+}
+
+if (requiredTables.every((name) => existingTables.has(name))) {
+  console.log("MailCast database schema is ready.");
+  process.exit(0);
+}
+
+const kit = path.join(path.dirname(require.resolve("drizzle-kit")), "bin.cjs");
+const result = spawnSync(process.execPath, [kit, "push", "--config", path.join(root, "drizzle.config.ts")], {
+  cwd: root,
+  env: { ...process.env, DATABASE_URL: databaseUrl },
+  stdio: "inherit",
+});
+process.exit(result.status ?? 1);

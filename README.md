@@ -26,7 +26,7 @@ Or without global installation:
 npx mailcast
 ```
 
-On first launch, `mailcast` opens an interactive configuration wizard in your terminal to set your admin email, create a password, and choose a port (default `26474`) and storage mode (local SQLite in `~/.mailcast/mailcast.db`, or an optional PostgreSQL `DATABASE_URL`). If PostgreSQL cannot be reached, MailCast falls back to that local SQLite database instead of exiting. Once configured, MailCast starts on `http://localhost:26474` and opens automatically in your browser.
+On first launch, `mailcast` opens an interactive configuration wizard in your terminal to set your admin email, create a password, and choose a port (default `26474`) and storage mode (local SQLite at `~/.mailcast/mailcast.db` or an optional PostgreSQL `DATABASE_URL`). If PostgreSQL is unavailable, the CLI falls back to the local SQLite database. Once configured, MailCast starts on `http://localhost:26474` and opens automatically in your browser.
 
 ## CLI Commands
 

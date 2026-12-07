@@ -73,7 +73,7 @@ export function Footer() {
             <ul className="mt-4 space-y-2.5 text-sm text-foreground/80">
               <li>Direct Gmail SMTP</li>
               <li>Telegram Bot API</li>
-              <li>Postgres + Prisma</li>
+              <li>PostgreSQL + SQLite</li>
             </ul>
           </div>
         </div>

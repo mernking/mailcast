@@ -152,8 +152,7 @@ export async function POST(req: NextRequest) {
     }
     const skipped = rows.length - uniqueRows.length;
 
-    // Resolve group names once, creating missing groups. Case-insensitive
-    // because SQLite/Prisma cannot use `mode: "insensitive"` here.
+    // Resolve group names once and compare them case-insensitively.
     const allGroupNames = mergeGroups([], uniqueRows.flatMap((row) => row.groups));
     const existingGroups = await db.contactGroup.findMany({
       select: { id: true, name: true },

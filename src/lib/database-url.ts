@@ -1,5 +1,5 @@
 /**
- * Resolve the database URL Prisma should actually use.
+ * Resolve the database URL Drizzle should use.
  *
  * Supabase's direct connection (`db.<ref>.supabase.co:5432`) is often blocked
  * from hosting platforms and serverless runtimes. The pooler endpoint works in
@@ -23,7 +23,7 @@ export function resolveDatabaseUrl(raw?: string): string | undefined {
       return url.toString();
     }
   } catch {
-    // Not a parseable URL — let Prisma report the original error.
+    // Not a parseable URL — let the selected database driver report the error.
   }
 
   return raw;

@@ -2,16 +2,6 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 
-/** Placeholder used only for `prisma generate`, never for the running server. */
-export const PRISMA_GENERATE_DATABASE_URL =
-  "postgresql://mailcast:mailcast@127.0.0.1:5432/mailcast";
-
-export function prismaGenerateEnv(env) {
-  const current = env.DATABASE_URL;
-  if (typeof current === "string" && current.trim()) return env;
-  return { ...env, DATABASE_URL: PRISMA_GENERATE_DATABASE_URL };
-}
-
 /**
  * "standalone" | "standard" | "unknown" when a build exists, otherwise null.
  */
@@ -26,6 +16,34 @@ export function readNextBuildOutput(pkgRoot) {
   } catch {
     return "unknown";
   }
+}
+
+export function isNextBuildStale(pkgRoot) {
+  const buildId = path.join(pkgRoot, ".next", "BUILD_ID");
+  if (!fs.existsSync(buildId)) return false;
+  const buildTime = fs.statSync(buildId).mtimeMs;
+  const sourceFiles = [
+    path.join(pkgRoot, "src"),
+    path.join(pkgRoot, "next.config.mjs"),
+    path.join(pkgRoot, "package.json"),
+    path.join(pkgRoot, "src", "lib", "drizzle-schema.ts"),
+  ];
+
+  const isNewer = (filePath) => {
+    let stat;
+    try {
+      stat = fs.statSync(filePath);
+    } catch {
+      return false;
+    }
+    if (stat.mtimeMs > buildTime) return true;
+    if (!stat.isDirectory()) return false;
+    return fs.readdirSync(filePath).some((entry) =>
+      isNewer(path.join(filePath, entry))
+    );
+  };
+
+  return sourceFiles.some(isNewer);
 }
 
 /**

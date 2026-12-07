@@ -10,19 +10,14 @@ import {
   getBrowserOpenCommand,
   getConfigPath,
   getDataFilePath,
-  getSqliteFilePath,
   isConfigured,
   loadConfig,
   parseCliArgs,
   saveConfig,
-  toSqliteFileUrl,
   validatePort,
 } from "../../bin/lib/config.mjs";
-import { renderSqliteSchema } from "../../scripts/sqlite-schema.mjs";
 import {
   chooseServerLaunch,
-  prismaGenerateEnv,
-  PRISMA_GENERATE_DATABASE_URL,
   readNextBuildOutput,
   standaloneServerCanBoot,
 } from "../../bin/lib/runtime.mjs";
@@ -50,7 +45,6 @@ test("DEFAULT_PORT is 26474 and parseCliArgs parses commands and flags", () => {
   assert.equal(customPort.port, 26500);
   assert.equal(customPort.host, "0.0.0.0");
 });
-
 test("validatePort rejects invalid ports", () => {
   assert.equal(validatePort("26474"), 26474);
   assert.throws(() => validatePort("0"));
@@ -88,11 +82,7 @@ test("saveConfig and loadConfig persist config safely without exposing plaintext
     assert.equal(serverEnv.APP_URL, "http://127.0.0.1:26474");
     assert.equal(serverEnv.MAILCAST_DATA_FILE, getDataFilePath(tmpHome));
     assert.equal(serverEnv.MAILCAST_ADMIN_EMAIL, "owner@example.com");
-    assert.equal(serverEnv.DATABASE_URL, undefined);
-    assert.equal(
-      serverEnv.MAILCAST_SQLITE_URL,
-      toSqliteFileUrl(getSqliteFilePath(tmpHome))
-    );
+    assert.equal(serverEnv.DATABASE_URL, `file:${getDataFilePath(tmpHome)}`);
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
@@ -148,32 +138,4 @@ test("chooseServerLaunch ignores a standalone build whose runtime cannot resolve
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-});
-
-test("renderSqliteSchema points Prisma at a local SQLite file", () => {
-  const rendered = renderSqliteSchema(`
-generator client {
-  provider = "prisma-client-js"
-}
-
-datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
-}
-
-model Note {
-  id String @id
-}
-`);
-  assert.match(rendered, /provider = "sqlite"/);
-  assert.match(rendered, /env\("MAILCAST_SQLITE_URL"\)/);
-  assert.match(rendered, /@mailcast\/sqlite-client/);
-  assert.doesNotMatch(rendered, /provider = "postgresql"/);
-});
-
-test("prismaGenerateEnv supplies a placeholder only when DATABASE_URL is missing", () => {
-  const withUrl = prismaGenerateEnv({ DATABASE_URL: "postgresql://keep" });
-  assert.equal(withUrl.DATABASE_URL, "postgresql://keep");
-  const without = prismaGenerateEnv({});
-  assert.equal(without.DATABASE_URL, PRISMA_GENERATE_DATABASE_URL);
 });

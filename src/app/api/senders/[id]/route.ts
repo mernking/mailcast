@@ -13,7 +13,7 @@ export async function DELETE(
     return NextResponse.json({ ok: true });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to delete sender";
-    // Prisma throws P2003 (foreign key constraint) when campaigns reference this sender.
+    // A foreign key constraint prevents deleting a sender used by a campaign.
     if (/foreign|constraint|P2003/i.test(message)) {
       return NextResponse.json(
         { error: "Delete campaigns using this sender first." },

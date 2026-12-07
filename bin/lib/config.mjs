@@ -18,17 +18,7 @@ export function getConfigPath(homeDir) {
 }
 
 export function getDataFilePath(homeDir) {
-  return path.join(homeDir, "data.json");
-}
-
-export function getSqliteFilePath(homeDir) {
   return path.join(homeDir, "mailcast.db");
-}
-
-/** Prisma SQLite URL for an absolute database file path. */
-export function toSqliteFileUrl(filePath) {
-  const abs = path.resolve(filePath).replace(/\\/g, "/");
-  return `file:${abs}`;
 }
 
 export function validatePort(raw) {
@@ -170,12 +160,13 @@ export function createConfigObject({
   };
 }
 
+/** @param {{config?: any, homeDir: string, port?: number|string, host?: string, baseEnv?: Record<string, string|undefined>}} options */
 export function buildServerEnv({
   config,
   homeDir,
   port,
   host,
-  baseEnv = process.env,
+  baseEnv = /** @type {Record<string, string | undefined>} */ (process.env),
 }) {
   const effectivePort = validatePort(port ?? config?.port ?? DEFAULT_PORT);
   const effectiveHost = (host || config?.host || DEFAULT_HOST).trim() || DEFAULT_HOST;
@@ -185,6 +176,7 @@ export function buildServerEnv({
     baseEnv.APP_URL?.trim() ||
     `http://${browserHost}:${effectivePort}`;
 
+  /** @type {Record<string, string | undefined>} */
   const env = {
     ...baseEnv,
     NODE_ENV: "production",
@@ -217,10 +209,8 @@ export function buildServerEnv({
   const dbUrl = config?.databaseUrl?.trim();
   if (dbUrl) {
     env.DATABASE_URL = dbUrl;
-    delete env.MAILCAST_SQLITE_URL;
   } else {
-    delete env.DATABASE_URL;
-    env.MAILCAST_SQLITE_URL = toSqliteFileUrl(getSqliteFilePath(homeDir));
+    env.DATABASE_URL = `file:${getDataFilePath(homeDir)}`;
   }
 
   return env;

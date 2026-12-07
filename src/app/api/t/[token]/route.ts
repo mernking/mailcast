@@ -41,7 +41,7 @@ export async function GET(
         err instanceof Error && "code" in err
           ? (err as { code?: string }).code
           : undefined;
-      if (code !== "P2002") throw err;
+      if (!new Set(["P2002", "SQLITE_CONSTRAINT_UNIQUE", "SQLITE_CONSTRAINT_PRIMARYKEY", "23505"]).has(String(code))) throw err;
     }
 
     if (firstOpen) {

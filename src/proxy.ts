@@ -37,18 +37,15 @@ export async function proxy(req: NextRequest) {
     return NextResponse.next();
   }
 
-  // For /dashboard/* page navigation:
-  // If a session cookie is present, verify it strictly.
-  // If no cookie is present (e.g. third-party cookies blocked in an embedded iframe),
-  // defer to DashboardLayout's ClientAuthGate which validates the Bearer session token
-  // against /api/auth/session before rendering any dashboard UI.
-  if (cookieToken) {
-    const claims = await verifySessionToken(cookieToken);
-    if (!claims) {
-      const login = new URL("/login", req.url);
-      login.searchParams.set("next", pathname);
-      return NextResponse.redirect(login);
-    }
+  // Protect dashboard pages before rendering. A valid bearer token is allowed
+  // for embedded sessions where third-party cookies are unavailable.
+  const pageToken = cookieToken || extractBearerToken(req);
+  const claims = pageToken ? await verifySessionToken(pageToken) : null;
+  if (!claims) {
+    const login = req.nextUrl.clone();
+    login.pathname = "/login";
+    login.searchParams.set("next", pathname);
+    return NextResponse.redirect(login);
   }
 
   return NextResponse.next();

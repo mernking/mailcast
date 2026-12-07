@@ -1,631 +1,338 @@
-import crypto from 'node:crypto'
-import { spawnSync } from 'node:child_process'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import bcrypt from 'bcryptjs'
-import { PrismaClient } from '@prisma/client'
-import { PrismaClient as SqlitePrismaClient } from '@mailcast/sqlite-client'
-import { resolveDatabaseUrl } from './database-url.ts'
+import crypto from "node:crypto";
+import { createClient } from "@libsql/client";
+import { drizzle as drizzleSqlite } from "drizzle-orm/libsql";
+import { drizzle as drizzlePostgres } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+import { asc, desc, eq, sql } from "drizzle-orm";
+import { postgresSchema, sqliteSchema } from "./drizzle-schema";
+import { resolveDatabaseUrl } from "./database-url";
 
-// The running dev server keeps the PrismaClient instance on globalThis
-// across hot reloads. When the Prisma schema gains new fields the cached
-// instance can reject them at runtime; tagging the cache with a schema
-// version lets us invalidate it on the next module eval without restarting
-// the dev server.
-const PRISMA_CACHE_VERSION = 'auth-blog-4-unsub'
+type Row = Record<string, any>;
+type Schema = typeof sqliteSchema;
+const modelNames = Object.keys(sqliteSchema) as Array<keyof Schema>;
+const rawUrl = resolveDatabaseUrl(process.env.DATABASE_URL) ||
+  `file:${process.env.MAILCAST_DATA_FILE || `${process.env.MAILCAST_HOME || `${process.env.HOME}/.mailcast`}/mailcast.db`}`;
+const isSqlite = rawUrl.startsWith("file:") || rawUrl.startsWith("libsql:");
+const globalDb = globalThis as typeof globalThis & {
+  __mailcastDb?: any;
+  __mailcastDriver?: any;
+  __mailcastRows?: Record<string, Row[]>;
+};
 
-// Rewrite Supabase direct URLs to the pooler, which works from hosting platforms.
-const databaseUrl = resolveDatabaseUrl(process.env.DATABASE_URL)
+const database: any = globalDb.__mailcastDb ?? (() => {
+  if (isSqlite) {
+    const client = createClient({ url: rawUrl.startsWith("file:") ? rawUrl : rawUrl });
+    globalDb.__mailcastDriver = client;
+    return drizzleSqlite(client, { schema: sqliteSchema });
+  }
+  const pool = new Pool({ connectionString: rawUrl, max: 10 });
+  globalDb.__mailcastDriver = pool;
+  return drizzlePostgres(pool, { schema: postgresSchema });
+})();
+if (process.env.NODE_ENV !== "production") globalDb.__mailcastDb = database;
 
-const globalForPrisma = globalThis as unknown as {
-  prisma: PrismaClient | undefined
-  __prismaCacheVersion?: string
-  __mockStore?: Record<string, Record<string, unknown>[]>
+function tableFor(model: string): any {
+  const table = (isSqlite ? sqliteSchema : postgresSchema)[model as keyof Schema];
+  if (!table) throw new Error(`Unknown MailCast database model: ${model}`);
+  return table;
 }
 
-if (
-  globalForPrisma.prisma &&
-  globalForPrisma.__prismaCacheVersion !== PRISMA_CACHE_VERSION
-) {
-  try {
-    globalForPrisma.prisma.$disconnect()
-  } catch {
-    /* no-op */
-  }
-  globalForPrisma.prisma = undefined
+function keyFor(model: string): string {
+  if (model === "setting") return "key";
+  if (model === "trackingToken") return "token";
+  return "id";
 }
 
-type Row = Record<string, unknown>
-
-const DATE_FIELDS = new Set([
-  'createdAt',
-  'updatedAt',
-  'sentAt',
-  'dueAt',
-  'expiresAt',
-  'publishedAt',
-  'unsubscribedAt',
-])
-
-const STORE_TABLES = [
-  'senderAccount',
-  'contact',
-  'campaign',
-  'campaignRecipient',
-  'form',
-  'formSubmission',
-  'contactGroup',
-  'contactGroupAssignment',
-  'workflow',
-  'automationEnrollment',
-  'setting',
-  'trackingToken',
-  'trackingOpen',
-  'trackingEvent',
-  'emailTemplate',
-  'unsubscribeRecord',
-  'adminUser',
-  'adminSession',
-] as const
-
-function resolveLocalDataFilePath(): string | null {
-  if (process.env.MAILCAST_IN_MEMORY === '1' || process.env.NODE_ENV === 'test') {
-    return null
+const dateFields = new Set(["createdAt", "updatedAt", "sentAt", "dueAt", "expiresAt", "publishedAt", "unsubscribedAt"]);
+function hydrate(row: Row): Row {
+  const result = { ...row };
+  if (isSqlite) for (const field of dateFields) {
+    if (typeof result[field] === "string") {
+      const parsed = new Date(result[field]);
+      if (!Number.isNaN(parsed.getTime())) result[field] = parsed;
+    }
   }
-  if (process.env.MAILCAST_DATA_FILE?.trim()) {
-    return path.resolve(process.env.MAILCAST_DATA_FILE.trim())
-  }
-  const homeDir =
-    process.env.MAILCAST_HOME?.trim() || path.join(os.homedir(), '.mailcast')
-  return path.join(homeDir, 'data.json')
+  return result;
 }
 
-function emptyStore(): Record<string, Row[]> {
-  const store: Record<string, Row[]> = {}
-  for (const key of STORE_TABLES) {
-    store[key] = []
-  }
-  return store
+function serialize(data: Row): Row {
+  if (!isSqlite) return data;
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value instanceof Date ? value.toISOString() : value]));
 }
 
-function reviveRowDates(row: Row): Row {
-  const out: Row = { ...row }
-  for (const field of DATE_FIELDS) {
-    const val = out[field]
-    if (typeof val === 'string') {
-      const parsed = new Date(val)
-      if (!Number.isNaN(parsed.getTime())) {
-        out[field] = parsed
-      }
-    }
-  }
-  return out
+function equalValue(a: any, b: any): boolean {
+  if (a instanceof Date || b instanceof Date) return new Date(a).getTime() === new Date(b).getTime();
+  return a === b;
 }
 
-function loadLocalStore(filePath: string | null): Record<string, Row[]> {
-  const base = emptyStore()
-  if (!filePath) return base
-  try {
-    if (!fs.existsSync(filePath)) return base
-    const raw = fs.readFileSync(filePath, 'utf8')
-    const parsed = JSON.parse(raw) as Record<string, unknown>
-    if (!parsed || typeof parsed !== 'object') return base
-    for (const key of STORE_TABLES) {
-      if (Array.isArray(parsed[key])) {
-        base[key] = (parsed[key] as Row[]).map(reviveRowDates)
-      }
+function matches(row: Row, where?: Row, model?: string): boolean {
+  if (!where) return true;
+  for (const [key, condition] of Object.entries(where)) {
+    if (key === "AND" && Array.isArray(condition)) { if (!condition.every((x) => matches(row, x, model))) return false; continue; }
+    if (key === "OR" && Array.isArray(condition)) { if (!condition.some((x) => matches(row, x, model))) return false; continue; }
+    if (key === "NOT") { if (Array.isArray(condition) ? condition.some((x) => matches(row, x, model)) : matches(row, condition as Row, model)) return false; continue; }
+    if (key === "contactId_groupId" && condition) { if (row.contactId !== (condition as Row).contactId || row.groupId !== (condition as Row).groupId) return false; continue; }
+    if (key === "groupAssignments" && model === "contactGroup") {
+      const related = (globalDb.__mailcastRows?.contactGroupAssignment ?? []);
+      const some = (condition as Row)?.some;
+      if (some && !related.some((assignment: Row) => assignment.groupId === row.id && matches(assignment, some, "contactGroupAssignment"))) return false;
+      continue;
     }
-  } catch (err) {
-    console.warn('[MailCast] Failed to read local store, starting fresh:', err)
+    const actual = row[key];
+    if (condition && typeof condition === "object" && !(condition instanceof Date) && !Array.isArray(condition)) {
+      const ops = condition as Row;
+      if ("equals" in ops && !equalValue(actual, ops.equals)) return false;
+      if ("not" in ops && equalValue(actual, ops.not)) return false;
+      if ("in" in ops && !ops.in?.some((x: any) => equalValue(actual, x))) return false;
+      if ("notIn" in ops && ops.notIn?.some((x: any) => equalValue(actual, x))) return false;
+      if ("contains" in ops && (typeof actual !== "string" || !actual.toLowerCase().includes(String(ops.contains).toLowerCase()))) return false;
+      for (const op of ["lt", "lte", "gt", "gte"] as const) if (op in ops) {
+        const left = actual instanceof Date ? actual.getTime() : actual;
+        const right = ops[op] instanceof Date ? ops[op].getTime() : ops[op];
+        if (op === "lt" && !(left < right) || op === "lte" && !(left <= right) || op === "gt" && !(left > right) || op === "gte" && !(left >= right)) return false;
+      }
+    } else if (!equalValue(actual, condition)) return false;
   }
-  return base
+  return true;
 }
 
-function saveLocalStore(filePath: string | null, store: Record<string, Row[]>): void {
-  if (!filePath) return
-  try {
-    const dir = path.dirname(filePath)
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600 })
-    fs.renameSync(tmp, filePath)
-  } catch (err) {
-    console.warn('[MailCast] Failed to persist local store:', err)
-  }
+const relationModels: Record<string, Record<string, string>> = {
+  campaign: { sender: "senderAccount", targetGroup: "contactGroup", recipients: "campaignRecipient", unsubscribes: "unsubscribeRecord" },
+  campaignRecipient: { campaign: "campaign", contact: "contact" },
+  contactGroup: { form: "form", assignments: "contactGroupAssignment", campaigns: "campaign" },
+  contactGroupAssignment: { contact: "contact", group: "contactGroup" },
+  form: { group: "contactGroup", submissions: "formSubmission" },
+  formSubmission: { form: "form" },
+  workflow: { sender: "senderAccount", enrollments: "automationEnrollment" },
+  automationEnrollment: { workflow: "workflow", contact: "contact" },
+  adminSession: { user: "adminUser" },
+};
+const relationForeignKeys: Record<string, Record<string, string>> = {
+  campaign: { sender: "senderId", targetGroup: "targetGroupId", recipients: "id", unsubscribes: "id" },
+  campaignRecipient: { campaign: "campaignId", contact: "contactId" },
+  contactGroup: { form: "formId", assignments: "id", campaigns: "id" },
+  contactGroupAssignment: { contact: "contactId", group: "groupId" },
+  form: { group: "id", submissions: "id" },
+  formSubmission: { form: "formId" },
+  workflow: { sender: "senderId", enrollments: "id" },
+  automationEnrollment: { workflow: "workflowId", contact: "contactId" },
+  adminSession: { user: "userId" },
+};
+const childForeignKeys: Record<string, Record<string, string>> = {
+  campaign: { recipients: "campaignId", unsubscribes: "campaignId" },
+  contactGroup: { assignments: "groupId", campaigns: "targetGroupId" },
+  form: { group: "formId", submissions: "formId" },
+  workflow: { enrollments: "workflowId" },
+};
+
+function project(row: Row, select?: Row): Row {
+  if (!select) return { ...row };
+  const result: Row = {};
+  for (const [key, value] of Object.entries(select)) if (value) result[key] = row[key];
+  return result;
 }
 
-function syncConfiguredAdmin(
-  store: Record<string, Row[]>,
-  filePath: string | null
-): void {
-  const cliEmail = process.env.MAILCAST_ADMIN_EMAIL?.trim().toLowerCase()
-  const cliHash = process.env.MAILCAST_ADMIN_PASSWORD_HASH?.trim()
-  const now = new Date()
-
-  if (cliEmail && cliHash) {
-    const existing = store.adminUser.find((u) => u.email === cliEmail)
-    if (existing) {
-      if (existing.passwordHash !== cliHash) {
-        existing.passwordHash = cliHash
-        existing.updatedAt = now
-        saveLocalStore(filePath, store)
-      }
-    } else {
-      store.adminUser.push({
-        id: crypto.randomUUID(),
-        email: cliEmail,
-        name: 'Administrator',
-        passwordHash: cliHash,
-        createdAt: now,
-        updatedAt: now,
-      })
-      saveLocalStore(filePath, store)
-    }
-    return
-  }
-
-  const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase()
-  const envPass = process.env.ADMIN_PASSWORD
-  if (envEmail && envPass && store.adminUser.length === 0) {
-    store.adminUser.push({
-      id: crypto.randomUUID(),
-      email: envEmail,
-      name: 'Administrator',
-      passwordHash: bcrypt.hashSync(envPass, 10),
-      createdAt: now,
-      updatedAt: now,
-    })
-    saveLocalStore(filePath, store)
-  }
+async function relatedRows(model: string): Promise<Record<string, Row[]>> {
+  const names = new Set(Object.values(relationModels[model] ?? {}));
+  const cache: Record<string, Row[]> = {};
+  for (const name of names) cache[name] = (await database.select().from(tableFor(name)) as Row[]).map(hydrate);
+  globalDb.__mailcastRows = { ...(globalDb.__mailcastRows ?? {}), ...cache };
+  return cache;
 }
 
-function createMockPrisma(): PrismaClient {
-  const dataFilePath = resolveLocalDataFilePath()
-  if (!globalForPrisma.__mockStore) {
-    globalForPrisma.__mockStore = loadLocalStore(dataFilePath)
+async function enrich(model: string, row: Row, args: Row = {}): Promise<Row> {
+  const include = args.include as Row | undefined;
+  if (!include) return project(row, args.select);
+  const foreign = relationModels[model] ?? {};
+  const tables = await relatedRows(model);
+  const result: Row = { ...row };
+  for (const [relation, config] of Object.entries(include)) {
+    if (relation === "_count") {
+      const selected = (config as Row)?.select ?? {};
+      const counts: Row = {};
+      for (const [name, enabled] of Object.entries(selected)) {
+        if (!enabled) continue;
+        const modelName = foreign[name];
+        const fk = childForeignKeys[model]?.[name];
+        if (modelName && fk) counts[name] = (tables[modelName] ?? []).filter((r) => r[fk] === row.id).length;
+      }
+      result._count = counts;
+      continue;
+    }
+    const relatedModel = foreign[relation];
+    if (!relatedModel) continue;
+    const fk = relationForeignKeys[model]?.[relation];
+    let found: Row[] = (tables[relatedModel] ?? []).filter((candidate) => {
+      if (model === "form" && relation === "group") return candidate.formId === row.id;
+      if (relation === "recipients" || relation === "unsubscribes" || relation === "assignments" || relation === "campaigns" || relation === "submissions" || relation === "enrollments") return candidate[fk!] === row.id;
+      return candidate.id === row[fk!];
+    });
+    const cfg = config === true ? {} : (config as Row ?? {});
+    if (cfg.where) found = found.filter((x) => matches(x, cfg.where, relatedModel));
+    if (cfg.orderBy) found = sortRows(found, cfg.orderBy);
+    if (typeof cfg.skip === "number") found = found.slice(cfg.skip);
+    if (typeof cfg.take === "number") found = found.slice(0, cfg.take);
+    const selectedRows = await Promise.all(found.map((x) => enrich(relatedModel, x, cfg)));
+    if (["recipients", "unsubscribes", "assignments", "campaigns", "submissions", "enrollments"].includes(relation)) result[relation] = selectedRows;
+    else result[relation] = selectedRows[0] ?? null;
   }
-  const store = globalForPrisma.__mockStore
-  syncConfiguredAdmin(store, dataFilePath)
-  const persist = () => saveLocalStore(dataFilePath, store)
+  return project(result, args.select);
+}
 
-  const getRows = (model: string): Row[] => {
-    if (!store[model]) store[model] = []
-    return store[model]
+function sortRows(rows: Row[], orderBy?: Row | Row[]): Row[] {
+  if (!orderBy) return rows;
+  const orders = Array.isArray(orderBy) ? orderBy : [orderBy];
+  return [...rows].sort((a, b) => {
+    for (const order of orders) for (const [field, direction] of Object.entries(order)) {
+      if (a[field] === b[field]) continue;
+      if (a[field] == null) return direction === "desc" ? 1 : -1;
+      if (b[field] == null) return direction === "desc" ? -1 : 1;
+      const av = a[field] instanceof Date ? a[field].getTime() : a[field];
+      const bv = b[field] instanceof Date ? b[field].getTime() : b[field];
+      return (av < bv ? -1 : 1) * (direction === "desc" ? -1 : 1);
+    }
+    return 0;
+  });
+}
+
+function sortAssignmentsByContact(rows: Row[], orderBy: Row | Row[]): Row[] {
+  const orders = Array.isArray(orderBy) ? orderBy : [orderBy];
+  const contactRows = globalDb.__mailcastRows?.contact ?? [];
+  return [...rows].sort((a, b) => {
+    for (const order of orders) {
+      const nested = (order as Row).contact as Row | undefined;
+      if (!nested) continue;
+      for (const [field, direction] of Object.entries(nested)) {
+        const av = contactRows.find((item) => item.id === a.contactId)?.[field];
+        const bv = contactRows.find((item) => item.id === b.contactId)?.[field];
+        if (av === bv) continue;
+        const left = av instanceof Date ? av.getTime() : av;
+        const right = bv instanceof Date ? bv.getTime() : bv;
+        return (left < right ? -1 : 1) * (direction === "desc" ? -1 : 1);
+      }
+    }
+    return 0;
+  });
+}
+
+function normalizeData(model: string, data: Row = {}): Row {
+  const source = { ...data };
+  if ((tableFor(model) as any).updatedAt && !("updatedAt" in source)) source.updatedAt = new Date();
+  const result: Row = {};
+  for (const [key, value] of Object.entries(serialize(source))) {
+    if (value && typeof value === "object" && !(value instanceof Date) && "increment" in value) {
+      result[key] = sql`${(sql as any).raw('"' + key + '"')} + ${Number((value as Row).increment)}`;
+    } else result[key] = value;
   }
+  return result;
+}
 
-  const matchesWhere = (row: Row, where?: Row): boolean => {
-    if (!where) return true
-    for (const [k, cond] of Object.entries(where)) {
-      if (k === 'OR' && Array.isArray(cond)) {
-        if (!cond.some((sub) => matchesWhere(row, sub as Row))) return false
-        continue
-      }
-      if (k === 'AND' && Array.isArray(cond)) {
-        if (!cond.every((sub) => matchesWhere(row, sub as Row))) return false
-        continue
-      }
-      if (k === 'contactId_groupId' && cond && typeof cond === 'object') {
-        const c = cond as Row
-        if (row.contactId !== c.contactId || row.groupId !== c.groupId) return false
-        continue
-      }
-      if (k === 'groupAssignments' && cond && typeof cond === 'object') {
-        const someCond = (cond as Row).some as Row | undefined
-        if (someCond) {
-          const assignments = getRows('contactGroupAssignment')
-          const hit = assignments.some(
-            (a) => a.contactId === row.id && matchesWhere(a, someCond)
-          )
-          if (!hit) return false
-        }
-        continue
-      }
-      const val = row[k]
-      if (cond !== null && typeof cond === 'object' && !(cond instanceof Date)) {
-        const ops = cond as Row
-        if ('equals' in ops && val !== ops.equals) return false
-        if ('not' in ops && val === ops.not) return false
-        if ('in' in ops && Array.isArray(ops.in) && !ops.in.includes(val)) return false
-        if ('contains' in ops) {
-          const needle = String(ops.contains).toLowerCase()
-          if (typeof val !== 'string' || !val.toLowerCase().includes(needle)) return false
-        }
-        if ('lte' in ops && ops.lte instanceof Date) {
-          if (!(val instanceof Date) || val.getTime() > ops.lte.getTime()) return false
-        }
-        if ('lt' in ops && ops.lt instanceof Date) {
-          if (!(val instanceof Date) || val.getTime() >= ops.lt.getTime()) return false
-        }
-        if ('gte' in ops && ops.gte instanceof Date) {
-          if (!(val instanceof Date) || val.getTime() < ops.gte.getTime()) return false
-        }
-        if ('gt' in ops && ops.gt instanceof Date) {
-          if (!(val instanceof Date) || val.getTime() <= ops.gt.getTime()) return false
-        }
-      } else if (val !== cond) {
-        return false
-      }
+function delegate(model: string) {
+  const table = tableFor(model);
+  const rows = async () => (await database.select().from(table) as Row[]).map(hydrate);
+  const findMany = async (args: Row = {}) => {
+    if (model === "contact" && args.where?.groupAssignments?.some) {
+      globalDb.__mailcastRows = {
+        ...(globalDb.__mailcastRows ?? {}),
+      contactGroupAssignment: (await database.select().from(tableFor("contactGroupAssignment")) as Row[]).map(hydrate),
+      };
     }
-    return true
-  }
-
-  const enrichRow = (model: string, row: Row, include?: Row): Row => {
-    if (!include) return { ...row }
-    const out: Row = { ...row }
-    if (include._count && typeof include._count === 'object') {
-      const sel = (include._count as Row).select as Row | undefined
-      const counts: Record<string, number> = {}
-      if (sel?.assignments) {
-        counts.assignments = getRows('contactGroupAssignment').filter(
-          (a) => a.groupId === row.id
-        ).length
-      }
-      if (sel?.submissions) {
-        counts.submissions = getRows('formSubmission').filter(
-          (s) => s.formId === row.id
-        ).length
-      }
-      out._count = counts
-    }
-    if (include.sender) {
-      const s = getRows('senderAccount').find((x) => x.id === row.senderId) ?? null
-      out.sender = s ? applySelect(s, (include.sender as Row)?.select as Row | undefined) : null
-    }
-    if (include.user) {
-      const u = getRows('adminUser').find((x) => x.id === row.userId) ?? null
-      out.user = u ? { ...u } : null
-    }
-    if (include.form) {
-      const f = getRows('form').find((x) => x.id === row.formId) ?? null
-      out.form = f ? applySelect(f, (include.form as Row)?.select as Row | undefined) : null
-    }
-    if (include.group) {
-      const g =
-        model === 'form'
-          ? getRows('contactGroup').find((x) => x.formId === row.id) ?? null
-          : getRows('contactGroup').find((x) => x.id === row.groupId) ?? null
-      out.group = g ? applySelect(g, (include.group as Row)?.select as Row | undefined) : null
-    }
-    if (include.contact) {
-      const c = getRows('contact').find((x) => x.id === row.contactId) ?? null
-      out.contact = c ? applySelect(c, (include.contact as Row)?.select as Row | undefined) : null
-    }
-    if (include.workflow) {
-      const w = getRows('workflow').find((x) => x.id === row.workflowId) ?? null
-      out.workflow = w ? applySelect(w, (include.workflow as Row)?.select as Row | undefined) : null
-    }
-    if (include.campaign) {
-      const camp = getRows('campaign').find((x) => x.id === row.campaignId) ?? null
-      out.campaign = camp ? applySelect(camp, (include.campaign as Row)?.select as Row | undefined) : null
-    }
-    return out
-  }
-
-  const applySelect = (row: Row, select?: Row): Row => {
-    if (!select) return { ...row }
-    const out: Row = {}
-    for (const [k, v] of Object.entries(select)) {
-      if (v) out[k] = row[k]
-    }
-    return out
-  }
-
-  const sortRows = (rows: Row[], orderBy?: Row | Row[]): Row[] => {
-    if (!orderBy) return rows
-    const orders = Array.isArray(orderBy) ? orderBy : [orderBy]
-    return [...rows].sort((a, b) => {
-      for (const ord of orders) {
-        const [field, dir] = Object.entries(ord)[0] ?? []
-        if (!field) continue
-        const av = a[field]
-        const bv = b[field]
-        const an = av instanceof Date ? av.getTime() : String(av ?? '')
-        const bn = bv instanceof Date ? bv.getTime() : String(bv ?? '')
-        if (an < bn) return dir === 'desc' ? 1 : -1
-        if (an > bn) return dir === 'desc' ? -1 : 1
-      }
-      return 0
-    })
-  }
-
-  const applyUpdateData = (existing: Row, data: Row): Row => {
-    const next: Row = { ...existing, updatedAt: new Date() }
-    for (const [k, v] of Object.entries(data)) {
-      if (v && typeof v === 'object' && !(v instanceof Date) && 'increment' in (v as Row)) {
-        next[k] = Number(existing[k] ?? 0) + Number((v as Row).increment)
-      } else {
-        next[k] = v
-      }
-    }
-    return next
-  }
-
-  const defaultsFor = (model: string): Row => {
-    const now = new Date()
-    const base: Row = { id: crypto.randomUUID(), createdAt: now, updatedAt: now }
-    if (model === 'campaign') {
-      return {
-        ...base,
-        contentType: 'markdown',
-        status: 'draft',
-        totalRecip: 0,
-        sentCount: 0,
-        failedCount: 0,
-        openedCount: 0,
-        clickedCount: 0,
-        trackOpens: false,
-        trackClicks: false,
-        fontFamily: 'helvetica',
-        published: false,
-      }
-    }
-    if (model === 'contact') {
-      return { ...base, tags: '', source: 'manual', active: true }
-    }
-    if (model === 'contactGroup') {
-      return { ...base, color: '#1a1a1a' }
-    }
-    if (model === 'workflow') {
-      return {
-        ...base,
-        trigger: 'manual',
-        triggerConfig: '{}',
-        steps: '{"nodes":[],"edges":[]}',
-        enabled: true,
-        enrolledCount: 0,
-        completedCount: 0,
-      }
-    }
-    if (model === 'trackingOpen') return { createdAt: now }
-    if (model === 'setting') return {}
-    return base
-  }
-
-  const createDelegate = (model: string) => ({
-    findMany: async (args: Row = {}) => {
-      let rows = getRows(model).filter((r) => matchesWhere(r, args.where as Row | undefined))
-      rows = sortRows(rows, args.orderBy as Row | undefined)
-      const skip = typeof args.skip === 'number' ? args.skip : 0
-      const take = typeof args.take === 'number' ? args.take : rows.length
-      rows = rows.slice(skip, skip + take)
-      return rows.map((r) => {
-        const enriched = enrichRow(model, r, args.include as Row | undefined)
-        return args.select ? applySelect(enriched, args.select as Row) : enriched
-      })
-    },
-    findFirst: async (args: Row = {}) => {
-      const list = await createDelegate(model).findMany({ ...args, take: 1 })
-      return list[0] ?? null
-    },
-    findUnique: async (args: Row = {}) => {
-      const hit = getRows(model).find((r) => matchesWhere(r, args.where as Row | undefined))
-      if (!hit) return null
-      const enriched = enrichRow(model, hit, args.include as Row | undefined)
-      return args.select ? applySelect(enriched, args.select as Row) : enriched
-    },
-    findUniqueOrThrow: async (args: Row = {}) => {
-      const hit = await createDelegate(model).findUnique(args)
-      if (!hit) throw new Error(`${model} record not found`)
-      return hit
-    },
-    count: async (args: Row = {}) => {
-      return getRows(model).filter((r) => matchesWhere(r, args.where as Row | undefined)).length
-    },
+    let list = (await rows()).filter((row) => matches(row, args.where, model));
+    if (model === "contactGroupAssignment" && args.orderBy && (Array.isArray(args.orderBy) ? args.orderBy : [args.orderBy]).some((order: Row) => order.contact)) {
+      globalDb.__mailcastRows = {
+        ...(globalDb.__mailcastRows ?? {}),
+        contact: (await database.select().from(tableFor("contact")) as Row[]).map(hydrate),
+      };
+      list = sortAssignmentsByContact(list, args.orderBy);
+    } else list = sortRows(list, args.orderBy);
+    if (typeof args.skip === "number") list = list.slice(args.skip);
+    if (typeof args.take === "number") list = list.slice(0, args.take);
+    return Promise.all(list.map((row) => enrich(model, row, args)));
+  };
+  const findUnique = async (args: Row = {}) => (await findMany({ ...args, take: 1 }))[0] ?? null;
+  return {
+    findMany,
+    findFirst: findUnique,
+    findUnique,
+    findUniqueOrThrow: async (args: Row = {}) => { const row = await findUnique(args); if (!row) throw new Error(`${model} record not found`); return row; },
+    count: async (args: Row = {}) => (await rows()).filter((row) => matches(row, args.where, model)).length,
     aggregate: async (args: Row = {}) => {
-      const rows = getRows(model).filter((r) => matchesWhere(r, args.where as Row | undefined))
-      const res: Row = {}
-      if (args._count) {
-        res._count = { _all: rows.length }
+      const list = (await rows()).filter((row) => matches(row, args.where, model));
+      const result: Row = {};
+      if (args._count) result._count = { _all: list.length };
+      if (args._sum) { result._sum = {}; for (const key of Object.keys(args._sum)) result._sum[key] = list.reduce((sum, row) => sum + (Number(row[key]) || 0), 0); }
+      return result;
+    },
+    groupBy: async (args: Row = {}) => {
+      const by: string[] = args.by ?? [];
+      const groups = new Map<string, Row[]>();
+      for (const row of (await rows()).filter((item) => matches(item, args.where, model))) {
+        const key = JSON.stringify(by.map((field) => row[field]));
+        groups.set(key, [...(groups.get(key) ?? []), row]);
       }
-      if (args._sum && typeof args._sum === 'object') {
-        const sums: Record<string, number> = {}
-        for (const key of Object.keys(args._sum as Row)) {
-          sums[key] = rows.reduce((acc, r) => acc + (Number(r[key]) || 0), 0)
-        }
-        res._sum = sums
-      }
-      return res
+      return [...groups.values()].map((items) => {
+        const out: Row = {}; for (const key of by) out[key] = items[0][key];
+        if (args._count) out._count = { _all: items.length };
+        if (args._sum) { out._sum = {}; for (const key of Object.keys(args._sum)) out._sum[key] = items.reduce((sum, row) => sum + (Number(row[key]) || 0), 0); }
+        return out;
+      });
     },
     create: async (args: Row) => {
-      const data = (args.data ?? {}) as Row
-      if (model === 'trackingOpen') {
-        const exists = getRows(model).some(
-          (r) => r.campaignId === data.campaignId && r.recipientId === data.recipientId
-        )
-        if (exists) {
-          const err = new Error('Unique constraint failed') as Error & { code?: string }
-          err.code = 'P2002'
-          throw err
-        }
-      }
-      const row: Row = { ...defaultsFor(model), ...data }
-      getRows(model).push(row)
-      persist()
-      const enriched = enrichRow(model, row, args.include as Row | undefined)
-      return args.select ? applySelect(enriched, args.select as Row) : enriched
+      const data = serialize({ ...(keyFor(model) === "id" ? { id: crypto.randomUUID() } : {}), ...args.data });
+      const inserted = await database.insert(table).values(data).returning();
+      return enrich(model, hydrate(inserted[0] ?? data), args);
     },
     createMany: async (args: Row) => {
-      const list = Array.isArray(args.data) ? (args.data as Row[]) : []
-      for (const item of list) {
-        getRows(model).push({ ...defaultsFor(model), ...item })
+      const list: Row[] = Array.isArray(args.data) ? args.data : [];
+      if (!list.length) return { count: 0 };
+      if (args.skipDuplicates) {
+        let count = 0;
+        for (const row of list) { try { await database.insert(table).values(serialize({ ...(keyFor(model) === "id" ? { id: crypto.randomUUID() } : {}), ...row })).onConflictDoNothing(); count++; } catch {} }
+        return { count };
       }
-      if (list.length > 0) persist()
-      return { count: list.length }
+      await database.insert(table).values(list.map((row) => serialize({ ...(keyFor(model) === "id" ? { id: crypto.randomUUID() } : {}), ...row })));
+      return { count: list.length };
     },
     update: async (args: Row) => {
-      const rows = getRows(model)
-      const idx = rows.findIndex((r) => matchesWhere(r, args.where as Row | undefined))
-      if (idx === -1) throw new Error(`${model} record not found`)
-      const updated = applyUpdateData(rows[idx], (args.data ?? {}) as Row)
-      rows[idx] = updated
-      persist()
-      const enriched = enrichRow(model, updated, args.include as Row | undefined)
-      return args.select ? applySelect(enriched, args.select as Row) : enriched
+      const current = await findUnique({ where: args.where });
+      if (!current) throw new Error(`${model} record not found`);
+      const key = (table as any)[keyFor(model)];
+      const updated = await database.update(table).set(normalizeData(model, args.data)).where(eq(key, current[keyFor(model)])).returning();
+      return enrich(model, hydrate(updated[0]), args);
     },
     updateMany: async (args: Row) => {
-      const rows = getRows(model)
-      let count = 0
-      for (let i = 0; i < rows.length; i++) {
-        if (matchesWhere(rows[i], args.where as Row | undefined)) {
-          rows[i] = applyUpdateData(rows[i], (args.data ?? {}) as Row)
-          count++
-        }
-      }
-      if (count > 0) persist()
-      return { count }
+      const selected = (await rows()).filter((row) => matches(row, args.where, model));
+      const key = (table as any)[keyFor(model)];
+      for (const row of selected) await database.update(table).set(normalizeData(model, args.data)).where(eq(key, row[keyFor(model)]));
+      return { count: selected.length };
     },
     upsert: async (args: Row) => {
-      const rows = getRows(model)
-      const idx = rows.findIndex((r) => matchesWhere(r, args.where as Row | undefined))
-      if (idx !== -1) {
-        rows[idx] = applyUpdateData(rows[idx], (args.update ?? {}) as Row)
-        persist()
-        const enriched = enrichRow(model, rows[idx], args.include as Row | undefined)
-        return args.select ? applySelect(enriched, args.select as Row) : enriched
-      }
-      return createDelegate(model).create({
-        data: args.create as Row,
-        include: args.include as Row | undefined,
-        select: args.select as Row | undefined,
-      })
+      const found = await findUnique({ where: args.where });
+      return found ? (delegate(model) as any).update({ where: args.where, data: args.update }) : (delegate(model) as any).create({ data: args.create, include: args.include, select: args.select });
     },
     delete: async (args: Row) => {
-      const rows = getRows(model)
-      const idx = rows.findIndex((r) => matchesWhere(r, args.where as Row | undefined))
-      if (idx === -1) throw new Error(`${model} record not found`)
-      const [removed] = rows.splice(idx, 1)
-      persist()
-      return removed
+      const found = await findUnique({ where: args.where });
+      if (!found) throw new Error(`${model} record not found`);
+      const key = (table as any)[keyFor(model)];
+      const deleted = await database.delete(table).where(eq(key, found[keyFor(model)])).returning();
+      return deleted[0];
     },
     deleteMany: async (args: Row = {}) => {
-      const rows = getRows(model)
-      const kept = rows.filter((r) => !matchesWhere(r, args.where as Row | undefined))
-      const count = rows.length - kept.length
-      store[model] = kept
-      if (count > 0) persist()
-      return { count }
+      const selected = (await rows()).filter((row) => matches(row, args.where, model));
+      const key = (table as any)[keyFor(model)];
+      for (const row of selected) await database.delete(table).where(eq(key, row[keyFor(model)]));
+      return { count: selected.length };
     },
-  })
-
-  const mockClient = new Proxy(
-    {
-      $transaction: async (ops: unknown) => {
-        if (typeof ops === 'function') {
-          return (ops as (tx: unknown) => Promise<unknown>)(mockClient)
-        }
-        if (Array.isArray(ops)) {
-          return Promise.all(ops)
-        }
-        return []
-      },
-      $connect: async () => {},
-      $disconnect: async () => {},
-    },
-    {
-      get(target, prop) {
-        if (prop in target) {
-          return target[prop as keyof typeof target]
-        }
-        if (typeof prop === 'string') {
-          return createDelegate(prop)
-        }
-        return undefined
-      },
-    }
-  )
-
-  return mockClient as unknown as PrismaClient
+  };
 }
 
-function resolveSqliteUrl(): string {
-  const raw = process.env.MAILCAST_SQLITE_URL?.trim()
-  if (raw) return raw.startsWith('file:') ? raw : `file:${raw}`
-  const home =
-    process.env.MAILCAST_HOME?.trim() || path.join(os.homedir(), '.mailcast')
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 })
-  return `file:${path.join(home, 'mailcast.db').replace(/\\/g, '/')}`
-}
-
-function ensureSqliteSchema(sqliteUrl: string): void {
-  if (process.env.MAILCAST_SQLITE_PUSHED === '1') return
-  const filePath = sqliteUrl.replace(/^file:/, '')
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
-  const candidates = [
-    path.join(process.cwd(), 'node_modules', 'prisma', 'build', 'index.js'),
-    path.join(process.cwd(), '..', 'node_modules', 'prisma', 'build', 'index.js'),
-  ]
-  const prismaBin = candidates.find((candidate) => fs.existsSync(candidate))
-  const schema = path.join(process.cwd(), 'prisma', 'schema.sqlite.prisma')
-  if (!prismaBin || !fs.existsSync(schema)) {
-    throw new Error('Local SQLite schema tools were not found. Start MailCast with the mailcast command.')
-  }
-  const result = spawnSync(
-    process.execPath,
-    [prismaBin, 'db', 'push', '--skip-generate', '--accept-data-loss', '--schema', schema],
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, MAILCAST_SQLITE_URL: sqliteUrl },
-      encoding: 'utf8',
-    }
-  )
-  if (result.status !== 0) {
-    const detail = `${result.stderr || ''}\n${result.stdout || ''}`.trim()
-    throw new Error(detail || 'Failed to initialize the local SQLite database')
-  }
-}
-
-function createSqliteClient(): PrismaClient {
-  const sqliteUrl = resolveSqliteUrl()
-  ensureSqliteSchema(sqliteUrl)
-  const client = new SqlitePrismaClient({
-    datasources: { db: { url: sqliteUrl } },
-  })
-  void syncSqlAdmin(client as unknown as PrismaClient)
-  console.log(`[MailCast] Using local SQLite (${sqliteUrl.replace(/^file:/, '')}).`)
-  return client as unknown as PrismaClient
-}
-
-async function syncSqlAdmin(client: PrismaClient): Promise<void> {
-  const email = process.env.MAILCAST_ADMIN_EMAIL?.trim().toLowerCase()
-  const hash = process.env.MAILCAST_ADMIN_PASSWORD_HASH?.trim()
-  if (!email || !hash) return
-  try {
-    await client.adminUser.upsert({
-      where: { email },
-      create: { email, name: 'Administrator', passwordHash: hash },
-      update: { passwordHash: hash },
-    })
-  } catch (err) {
-    console.warn('[MailCast] Could not sync the admin account:', err)
-  }
-}
-
-function createDbClient(): PrismaClient {
-  if (
-    process.env.NEXT_PHASE === 'phase-production-build' ||
-    process.env.MAILCAST_IN_MEMORY === '1' ||
-    process.env.NODE_ENV === 'test'
-  ) {
-    return createMockPrisma()
-  }
-
-  if (databaseUrl && /^postgres(ql)?:/i.test(databaseUrl)) {
-    console.log('[MailCast] Using PostgreSQL.')
-    const client = new PrismaClient({
-      log: ['error'],
-      datasources: { db: { url: databaseUrl } },
-    })
-    void syncSqlAdmin(client)
-    return client
-  }
-
-  return createSqliteClient()
-}
-
-export const db: PrismaClient = globalForPrisma.prisma ?? createDbClient()
-
-if (process.env.NODE_ENV !== 'production') {
-  globalForPrisma.prisma = db
-  globalForPrisma.__prismaCacheVersion = PRISMA_CACHE_VERSION
-}
+export const db: any = new Proxy({
+  $connect: async () => {},
+  $disconnect: async () => { await globalDb.__mailcastDriver?.close?.(); await globalDb.__mailcastDriver?.end?.(); },
+  $transaction: async (ops: unknown) => typeof ops === "function" ? (ops as (tx: unknown) => Promise<unknown>)(db) : Promise.all(Array.isArray(ops) ? ops : []),
+}, {
+  get(target, property) {
+    if (typeof property !== "string") return undefined;
+    return property in target ? (target as any)[property] : modelNames.includes(property as keyof Schema) ? delegate(property) : undefined;
+  },
+});
