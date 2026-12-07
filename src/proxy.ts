@@ -19,7 +19,7 @@ function extractBearerToken(req: NextRequest): string | undefined {
   return match?.[1]?.trim() || undefined;
 }
 
-export async function middleware(req: NextRequest) {
+export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
   if (PUBLIC_API.some((re) => re.test(pathname))) {
