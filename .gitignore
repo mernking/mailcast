@@ -57,3 +57,5 @@ docs/superpowers/specs/
 docs/
 !src/app/docs/
 .env
+mailcast.local.db
+mailcast.local.db-journal

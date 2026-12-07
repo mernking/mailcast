@@ -1,9 +1,11 @@
 import crypto from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
+import { PrismaClient as SqlitePrismaClient } from '@mailcast/sqlite-client'
 import { resolveDatabaseUrl } from './database-url.ts'
 
 // The running dev server keeps the PrismaClient instance on globalThis
@@ -536,22 +538,89 @@ function createMockPrisma(): PrismaClient {
   return mockClient as unknown as PrismaClient
 }
 
+function resolveSqliteUrl(): string {
+  const raw = process.env.MAILCAST_SQLITE_URL?.trim()
+  if (raw) return raw.startsWith('file:') ? raw : `file:${raw}`
+  const home =
+    process.env.MAILCAST_HOME?.trim() || path.join(os.homedir(), '.mailcast')
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 })
+  return `file:${path.join(home, 'mailcast.db').replace(/\\/g, '/')}`
+}
+
+function ensureSqliteSchema(sqliteUrl: string): void {
+  if (process.env.MAILCAST_SQLITE_PUSHED === '1') return
+  const filePath = sqliteUrl.replace(/^file:/, '')
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
+  const candidates = [
+    path.join(process.cwd(), 'node_modules', 'prisma', 'build', 'index.js'),
+    path.join(process.cwd(), '..', 'node_modules', 'prisma', 'build', 'index.js'),
+  ]
+  const prismaBin = candidates.find((candidate) => fs.existsSync(candidate))
+  const schema = path.join(process.cwd(), 'prisma', 'schema.sqlite.prisma')
+  if (!prismaBin || !fs.existsSync(schema)) {
+    throw new Error('Local SQLite schema tools were not found. Start MailCast with the mailcast command.')
+  }
+  const result = spawnSync(
+    process.execPath,
+    [prismaBin, 'db', 'push', '--skip-generate', '--accept-data-loss', '--schema', schema],
+    {
+      cwd: process.cwd(),
+      env: { ...process.env, MAILCAST_SQLITE_URL: sqliteUrl },
+      encoding: 'utf8',
+    }
+  )
+  if (result.status !== 0) {
+    const detail = `${result.stderr || ''}\n${result.stdout || ''}`.trim()
+    throw new Error(detail || 'Failed to initialize the local SQLite database')
+  }
+}
+
+function createSqliteClient(): PrismaClient {
+  const sqliteUrl = resolveSqliteUrl()
+  ensureSqliteSchema(sqliteUrl)
+  const client = new SqlitePrismaClient({
+    datasources: { db: { url: sqliteUrl } },
+  })
+  void syncSqlAdmin(client as unknown as PrismaClient)
+  console.log(`[MailCast] Using local SQLite (${sqliteUrl.replace(/^file:/, '')}).`)
+  return client as unknown as PrismaClient
+}
+
+async function syncSqlAdmin(client: PrismaClient): Promise<void> {
+  const email = process.env.MAILCAST_ADMIN_EMAIL?.trim().toLowerCase()
+  const hash = process.env.MAILCAST_ADMIN_PASSWORD_HASH?.trim()
+  if (!email || !hash) return
+  try {
+    await client.adminUser.upsert({
+      where: { email },
+      create: { email, name: 'Administrator', passwordHash: hash },
+      update: { passwordHash: hash },
+    })
+  } catch (err) {
+    console.warn('[MailCast] Could not sync the admin account:', err)
+  }
+}
+
 function createDbClient(): PrismaClient {
-  if (!databaseUrl) {
-    // Expected for the default CLI install (JSON store under ~/.mailcast).
-    // Logged on stdout so it is not mistaken for a startup failure.
-    console.log("[MailCast] Using local storage (set DATABASE_URL for PostgreSQL).")
+  if (
+    process.env.NEXT_PHASE === 'phase-production-build' ||
+    process.env.MAILCAST_IN_MEMORY === '1' ||
+    process.env.NODE_ENV === 'test'
+  ) {
     return createMockPrisma()
   }
-  try {
-    return new PrismaClient({
+
+  if (databaseUrl && /^postgres(ql)?:/i.test(databaseUrl)) {
+    console.log('[MailCast] Using PostgreSQL.')
+    const client = new PrismaClient({
       log: ['error'],
       datasources: { db: { url: databaseUrl } },
     })
-  } catch (err) {
-    console.warn('[MailCast] Database initialization failed — using local storage', err)
-    return createMockPrisma()
+    void syncSqlAdmin(client)
+    return client
   }
+
+  return createSqliteClient()
 }
 
 export const db: PrismaClient = globalForPrisma.prisma ?? createDbClient()

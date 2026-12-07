@@ -10,12 +10,15 @@ import {
   getBrowserOpenCommand,
   getConfigPath,
   getDataFilePath,
+  getSqliteFilePath,
   isConfigured,
   loadConfig,
   parseCliArgs,
   saveConfig,
+  toSqliteFileUrl,
   validatePort,
 } from "../../bin/lib/config.mjs";
+import { renderSqliteSchema } from "../../scripts/sqlite-schema.mjs";
 import {
   chooseServerLaunch,
   prismaGenerateEnv,
@@ -86,6 +89,10 @@ test("saveConfig and loadConfig persist config safely without exposing plaintext
     assert.equal(serverEnv.MAILCAST_DATA_FILE, getDataFilePath(tmpHome));
     assert.equal(serverEnv.MAILCAST_ADMIN_EMAIL, "owner@example.com");
     assert.equal(serverEnv.DATABASE_URL, undefined);
+    assert.equal(
+      serverEnv.MAILCAST_SQLITE_URL,
+      toSqliteFileUrl(getSqliteFilePath(tmpHome))
+    );
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
@@ -141,6 +148,27 @@ test("chooseServerLaunch ignores a standalone build whose runtime cannot resolve
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("renderSqliteSchema points Prisma at a local SQLite file", () => {
+  const rendered = renderSqliteSchema(`
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Note {
+  id String @id
+}
+`);
+  assert.match(rendered, /provider = "sqlite"/);
+  assert.match(rendered, /env\("MAILCAST_SQLITE_URL"\)/);
+  assert.match(rendered, /@mailcast\/sqlite-client/);
+  assert.doesNotMatch(rendered, /provider = "postgresql"/);
 });
 
 test("prismaGenerateEnv supplies a placeholder only when DATABASE_URL is missing", () => {
