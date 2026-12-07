@@ -538,7 +538,9 @@ function createMockPrisma(): PrismaClient {
 
 function createDbClient(): PrismaClient {
   if (!databaseUrl) {
-    console.warn('[AI Studio] DATABASE_URL not configured — using in-memory mock database')
+    // Expected for the default CLI install (JSON store under ~/.mailcast).
+    // Logged on stdout so it is not mistaken for a startup failure.
+    console.log("[MailCast] Using local storage (set DATABASE_URL for PostgreSQL).")
     return createMockPrisma()
   }
   try {
@@ -547,7 +549,7 @@ function createDbClient(): PrismaClient {
       datasources: { db: { url: databaseUrl } },
     })
   } catch (err) {
-    console.warn('[AI Studio] Database initialization failed — using in-memory mock', err)
+    console.warn('[MailCast] Database initialization failed — using local storage', err)
     return createMockPrisma()
   }
 }

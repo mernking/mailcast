@@ -16,6 +16,13 @@ import {
   saveConfig,
   validatePort,
 } from "../../bin/lib/config.mjs";
+import {
+  chooseServerLaunch,
+  prismaGenerateEnv,
+  PRISMA_GENERATE_DATABASE_URL,
+  readNextBuildOutput,
+  standaloneServerCanBoot,
+} from "../../bin/lib/runtime.mjs";
 
 test("DEFAULT_PORT is 26474 and parseCliArgs parses commands and flags", () => {
   assert.equal(DEFAULT_PORT, 26474);
@@ -98,4 +105,47 @@ test("getBrowserOpenCommand validates URLs and maps platform launchers", () => {
     args: ["url.dll,FileProtocolHandler", "http://localhost:26474/dashboard"],
   });
   assert.throws(() => getBrowserOpenCommand("javascript:alert(1)", "linux"));
+});
+
+test("chooseServerLaunch ignores a standalone build whose runtime cannot resolve next", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mailcast-runtime-"));
+  try {
+    const nextDir = path.join(tmp, ".next");
+    fs.mkdirSync(path.join(nextDir, "standalone"), { recursive: true });
+    fs.writeFileSync(path.join(nextDir, "BUILD_ID"), "test\n");
+    fs.writeFileSync(
+      path.join(nextDir, "required-server-files.json"),
+      JSON.stringify({ config: { output: "standalone" } })
+    );
+    fs.writeFileSync(
+      path.join(nextDir, "standalone", "server.js"),
+      "require('next')\n"
+    );
+
+    assert.equal(readNextBuildOutput(tmp), "standalone");
+    assert.equal(standaloneServerCanBoot(tmp), false);
+    assert.deepEqual(chooseServerLaunch(tmp), {
+      action: "rebuild",
+      output: "standalone",
+    });
+
+    const standardHome = fs.mkdtempSync(path.join(os.tmpdir(), "mailcast-runtime-std-"));
+    fs.mkdirSync(path.join(standardHome, ".next"), { recursive: true });
+    fs.writeFileSync(path.join(standardHome, ".next", "BUILD_ID"), "test\n");
+    fs.writeFileSync(
+      path.join(standardHome, ".next", "required-server-files.json"),
+      JSON.stringify({ config: { output: undefined } })
+    );
+    assert.equal(chooseServerLaunch(standardHome).action, "next-start");
+    fs.rmSync(standardHome, { recursive: true, force: true });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("prismaGenerateEnv supplies a placeholder only when DATABASE_URL is missing", () => {
+  const withUrl = prismaGenerateEnv({ DATABASE_URL: "postgresql://keep" });
+  assert.equal(withUrl.DATABASE_URL, "postgresql://keep");
+  const without = prismaGenerateEnv({});
+  assert.equal(without.DATABASE_URL, PRISMA_GENERATE_DATABASE_URL);
 });

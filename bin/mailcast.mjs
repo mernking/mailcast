@@ -24,6 +24,11 @@ import {
   saveConfig,
   validatePort,
 } from "./lib/config.mjs";
+import {
+  chooseServerLaunch,
+  prismaGenerateEnv,
+  readNextBuildOutput,
+} from "./lib/runtime.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -418,14 +423,27 @@ async function startServer(homeDir, config, opts) {
   const serverEnv = buildServerEnv({ config, homeDir, port, host });
   const schemaPath = path.join(PKG_ROOT, "prisma", "schema.prisma");
   const prismaBin = resolvePkgFile("prisma/build/index.js");
-  if (!hasGeneratedPrismaClient() && prismaBin) {
-    console.log("Initializing MailCast database client...");
+  const generateEnv = prismaGenerateEnv(serverEnv);
+
+  async function generatePrismaClient() {
+    if (!prismaBin) return;
     await runCommandSync(
       process.execPath,
       [prismaBin, "generate", "--schema", schemaPath],
       PKG_ROOT,
-      serverEnv
+      generateEnv
     );
+  }
+
+  if (!hasGeneratedPrismaClient()) {
+    if (!prismaBin) {
+      console.error(
+        "Prisma CLI was not found. Reinstall MailCast so its dependencies are present."
+      );
+      process.exit(1);
+    }
+    console.log("Initializing MailCast database client...");
+    await generatePrismaClient();
   }
 
   if (config?.databaseUrl && config?.adminPasswordHash) {
@@ -444,49 +462,64 @@ async function startServer(homeDir, config, opts) {
     }
   }
 
-  const standaloneServer = path.join(PKG_ROOT, ".next", "standalone", "server.js");
-  const standaloneNext = path.join(
-    PKG_ROOT,
-    ".next",
-    "standalone",
-    "node_modules",
-    "next"
-  );
-  const buildIdFile = path.join(PKG_ROOT, ".next", "BUILD_ID");
   const nextBin = resolvePkgFile("next/dist/bin/next");
-  if (!nextBin && !(fs.existsSync(standaloneServer) && fs.existsSync(standaloneNext))) {
-    console.error("Next.js runtime binary could not be located.");
-    process.exit(1);
-  }
+  let launch = chooseServerLaunch(PKG_ROOT);
 
-  if (!fs.existsSync(buildIdFile)) {
-    console.log("Preparing MailCast build for first run...");
-    if (prismaBin) {
-      await runCommandSync(
-        process.execPath,
-        [prismaBin, "generate", "--schema", schemaPath],
-        PKG_ROOT,
-        serverEnv
+  if (launch.action === "rebuild") {
+    if (!nextBin) {
+      console.error(
+        "Next.js runtime binary could not be located. Reinstall MailCast and try again."
       );
+      process.exit(1);
     }
+    const reason =
+      launch.output === "standalone"
+        ? "Installed build cannot start (standalone runtime is incomplete)."
+        : "No production build found.";
+    console.log(`${reason} Preparing MailCast for first run...`);
+    fs.rmSync(path.join(PKG_ROOT, ".next"), { recursive: true, force: true });
+    await generatePrismaClient();
     await runCommandSync(
       process.execPath,
       [nextBin, "build", "--webpack"],
       PKG_ROOT,
-      { ...serverEnv, MAILCAST_NEXT_OUTPUT: "standard" }
+      { ...generateEnv, MAILCAST_NEXT_OUTPUT: "standard" }
     );
+    launch = chooseServerLaunch(PKG_ROOT);
+    if (launch.action === "rebuild") {
+      console.error("MailCast build finished but the server output is still unusable.");
+      process.exit(1);
+    }
+  }
+
+  if (!nextBin && launch.action !== "standalone") {
+    console.error("Next.js runtime binary could not be located.");
+    process.exit(1);
   }
 
   const childCmd = process.execPath;
   const childArgs =
-    fs.existsSync(standaloneServer) && fs.existsSync(standaloneNext)
-      ? [standaloneServer]
+    launch.action === "standalone"
+      ? [path.join(PKG_ROOT, ".next", "standalone", "server.js")]
       : [nextBin, "start", "-p", String(port), "-H", host];
+  // next.config.mjs turns on `output: "standalone"` unless this is set.
+  // `next start` re-reads that file and otherwise prints a fatal-looking warning.
+  const childEnv =
+    launch.action === "standalone"
+      ? serverEnv
+      : { ...serverEnv, MAILCAST_NEXT_OUTPUT: "standard" };
+
+  if (launch.action !== "standalone" && readNextBuildOutput(PKG_ROOT) === "standalone") {
+    console.error(
+      'This MailCast build uses output: "standalone", but its standalone runtime is incomplete. Reinstall the latest mailcast package.'
+    );
+    process.exit(1);
+  }
 
   console.log(`Starting MailCast on http://${browserHost}:${port} ...`);
   const child = spawn(childCmd, childArgs, {
     cwd: PKG_ROOT,
-    env: serverEnv,
+    env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
     shell: false,
   });

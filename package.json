@@ -1,6 +1,6 @@
 {
   "name": "mailcast",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Self-hosted Gmail newsletter studio, visual form builder, and multi-channel automation CLI",
   "license": "MIT",
   "keywords": [
@@ -34,6 +34,7 @@
     "postcss.config.mjs",
     "components.json",
     "scripts/build-npm.mjs",
+    "scripts/prisma-generate.mjs",
     "scripts/seed-admin.mjs",
     "scripts/load-env.mjs",
     ".env.example",
@@ -43,7 +44,7 @@
     "dev": "next dev -p 3000 -H 0.0.0.0",
     "build": "prisma generate && next build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/",
     "build:npm": "node scripts/build-npm.mjs",
-    "postinstall": "prisma generate --schema=./prisma/schema.prisma",
+    "postinstall": "node scripts/prisma-generate.mjs",
     "prepack": "npm run build:npm",
     "start": "NODE_ENV=production node .next/standalone/server.js",
     "lint": "eslint .",

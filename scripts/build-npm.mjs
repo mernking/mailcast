@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { prismaGenerateEnv } from "../bin/lib/runtime.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,11 +14,11 @@ for (const rel of [".next/standalone", ".next/cache", ".next/dev"]) {
   fs.rmSync(path.join(ROOT, rel), { recursive: true, force: true });
 }
 
-const env = {
+const env = prismaGenerateEnv({
   ...process.env,
   NODE_ENV: "production",
   MAILCAST_NEXT_OUTPUT: "standard",
-};
+});
 
 const prismaBin = require.resolve("prisma/build/index.js");
 const nextBin = require.resolve("next/dist/bin/next");
