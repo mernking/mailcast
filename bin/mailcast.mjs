@@ -18,10 +18,12 @@ import {
   getConfigPath,
   getDataFilePath,
   getMailcastHome,
+  getSqliteFilePath,
   isConfigured,
   loadConfig,
   parseCliArgs,
   saveConfig,
+  toSqliteFileUrl,
   validatePort,
 } from "./lib/config.mjs";
 import {
@@ -222,7 +224,7 @@ async function runSetupWizard(homeDir, existing, forcedPort) {
 
   const dbPromptDefault = existing?.databaseUrl || "";
   const dbAnswer = await promptText(
-    "PostgreSQL DATABASE_URL (leave blank for built-in local storage)",
+    "PostgreSQL DATABASE_URL (leave blank for local SQLite)",
     dbPromptDefault
   );
   const databaseUrl =
@@ -233,7 +235,7 @@ async function runSetupWizard(homeDir, existing, forcedPort) {
         : existing?.databaseUrl || "";
 
   if (dbAnswer && !dbAnswer.startsWith("postgres://") && !dbAnswer.startsWith("postgresql://")) {
-    console.log("Notice: Non-Postgres URL ignored; using built-in local storage.");
+    console.log("Notice: Non-Postgres URL ignored; using local SQLite.");
   }
 
   const nextConfig = createConfigObject({
@@ -251,7 +253,7 @@ async function runSetupWizard(homeDir, existing, forcedPort) {
   console.log(
     databaseUrl
       ? "Storage mode: PostgreSQL"
-      : `Storage mode: Local persistent store (${getDataFilePath(homeDir)})`
+      : `Storage mode: Local SQLite (${getSqliteFilePath(homeDir)})`
   );
   console.log("");
 
@@ -323,28 +325,31 @@ function runCommandSync(cmd, args, cwd, env) {
 }
 
 async function syncPostgresAdmin(databaseUrl, email, passwordHash) {
-  if (!databaseUrl || !email || !passwordHash) return;
+  if (!databaseUrl) return;
   const prismaCli = resolvePkgFile("prisma/build/index.js");
-  if (prismaCli) {
-    await runCommandSync(
-      process.execPath,
-      [
-        prismaCli,
-        "db",
-        "push",
-        "--skip-generate",
-        "--schema",
-        path.join(PKG_ROOT, "prisma", "schema.prisma"),
-      ],
-      PKG_ROOT,
-      { ...process.env, DATABASE_URL: databaseUrl }
-    );
+  if (!prismaCli) {
+    throw new Error("Prisma CLI was not found. Reinstall MailCast so its dependencies are present.");
   }
+  await runCommandSync(
+    process.execPath,
+    [
+      prismaCli,
+      "db",
+      "push",
+      "--skip-generate",
+      "--schema",
+      path.join(PKG_ROOT, "prisma", "schema.prisma"),
+    ],
+    PKG_ROOT,
+    { ...process.env, DATABASE_URL: databaseUrl }
+  );
+  if (!email || !passwordHash) return;
   const { PrismaClient } = await import("@prisma/client");
   const client = new PrismaClient({
     datasources: { db: { url: databaseUrl } },
   });
   try {
+    await client.$connect();
     await client.adminUser.upsert({
       where: { email },
       create: { email, name: "Administrator", passwordHash },
@@ -353,6 +358,80 @@ async function syncPostgresAdmin(databaseUrl, email, passwordHash) {
   } finally {
     await client.$disconnect();
   }
+}
+
+async function prepareLocalSqlite(serverEnv, homeDir) {
+  const filePath = getSqliteFilePath(homeDir);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  const sqliteUrl = toSqliteFileUrl(filePath);
+  delete serverEnv.DATABASE_URL;
+  serverEnv.MAILCAST_SQLITE_URL = sqliteUrl;
+
+  const prismaCli = resolvePkgFile("prisma/build/index.js");
+  if (!prismaCli) {
+    throw new Error("Prisma CLI was not found. Reinstall MailCast so its dependencies are present.");
+  }
+
+  const schemaPath = path.join(PKG_ROOT, "prisma", "schema.sqlite.prisma");
+  const clientEntry = path.join(
+    PKG_ROOT,
+    "node_modules",
+    "@mailcast",
+    "sqlite-client",
+    "index.js"
+  );
+  if (!fs.existsSync(schemaPath) || !fs.existsSync(clientEntry)) {
+    await runCommandSync(
+      process.execPath,
+      [path.join(PKG_ROOT, "scripts", "prisma-generate.mjs")],
+      PKG_ROOT,
+      { ...serverEnv, MAILCAST_SQLITE_URL: sqliteUrl }
+    );
+  }
+
+  console.log(`Preparing local SQLite database at ${filePath}`);
+  await runCommandSync(
+    process.execPath,
+    [
+      prismaCli,
+      "db",
+      "push",
+      "--skip-generate",
+      "--accept-data-loss",
+      "--schema",
+      schemaPath,
+    ],
+    PKG_ROOT,
+    serverEnv
+  );
+  serverEnv.MAILCAST_SQLITE_PUSHED = "1";
+
+  if (serverEnv.MAILCAST_ADMIN_EMAIL && serverEnv.MAILCAST_ADMIN_PASSWORD_HASH) {
+    const { pathToFileURL } = await import("node:url");
+    const { PrismaClient } = await import(pathToFileURL(clientEntry).href);
+    const client = new PrismaClient({
+      datasources: { db: { url: sqliteUrl } },
+    });
+    try {
+      await client.adminUser.upsert({
+        where: { email: serverEnv.MAILCAST_ADMIN_EMAIL },
+        create: {
+          email: serverEnv.MAILCAST_ADMIN_EMAIL,
+          name: "Administrator",
+          passwordHash: serverEnv.MAILCAST_ADMIN_PASSWORD_HASH,
+        },
+        update: { passwordHash: serverEnv.MAILCAST_ADMIN_PASSWORD_HASH },
+      });
+    } finally {
+      await client.$disconnect();
+    }
+  }
+
+  console.log(`Storage: local SQLite (${filePath})`);
+}
+
+function safeDbError(err) {
+  return String(err instanceof Error ? err.message : err).replace(/\/\/[^@\s]+@/g, "//***@");
 }
 
 function openBrowser(url) {
@@ -385,7 +464,9 @@ async function handleStatus(homeDir, opts) {
     console.log(`Port:        ${port}`);
     console.log(
       `Storage:     ${
-        config.databaseUrl ? "PostgreSQL" : `Local (${getDataFilePath(homeDir)})`
+        config.databaseUrl
+          ? "PostgreSQL"
+          : `SQLite (${getSqliteFilePath(homeDir)})`
       }`
     );
   }
@@ -421,21 +502,27 @@ async function startServer(homeDir, config, opts) {
   }
 
   const serverEnv = buildServerEnv({ config, homeDir, port, host });
-  const schemaPath = path.join(PKG_ROOT, "prisma", "schema.prisma");
   const prismaBin = resolvePkgFile("prisma/build/index.js");
   const generateEnv = prismaGenerateEnv(serverEnv);
 
   async function generatePrismaClient() {
-    if (!prismaBin) return;
     await runCommandSync(
       process.execPath,
-      [prismaBin, "generate", "--schema", schemaPath],
+      [path.join(PKG_ROOT, "scripts", "prisma-generate.mjs")],
       PKG_ROOT,
-      generateEnv
+      {
+        ...generateEnv,
+        MAILCAST_SQLITE_URL:
+          serverEnv.MAILCAST_SQLITE_URL ||
+          toSqliteFileUrl(getSqliteFilePath(homeDir)),
+      }
     );
   }
 
-  if (!hasGeneratedPrismaClient()) {
+  const sqliteClientReady = fs.existsSync(
+    path.join(PKG_ROOT, "node_modules", "@mailcast", "sqlite-client", "index.js")
+  );
+  if (!hasGeneratedPrismaClient() || !sqliteClientReady) {
     if (!prismaBin) {
       console.error(
         "Prisma CLI was not found. Reinstall MailCast so its dependencies are present."
@@ -446,18 +533,33 @@ async function startServer(homeDir, config, opts) {
     await generatePrismaClient();
   }
 
-  if (config?.databaseUrl && config?.adminPasswordHash) {
+  if (config?.databaseUrl) {
     try {
       await syncPostgresAdmin(
         config.databaseUrl,
         config.adminEmail,
         config.adminPasswordHash
       );
+      console.log("Storage: PostgreSQL");
     } catch (err) {
-      console.error(
-        "Failed to initialize PostgreSQL database:",
-        err instanceof Error ? err.message : err
+      console.warn(
+        `PostgreSQL connection failed (${safeDbError(err)}). Using local SQLite instead.`
       );
+      try {
+        await prepareLocalSqlite(serverEnv, homeDir);
+      } catch (sqliteErr) {
+        console.error(
+          "Failed to initialize local SQLite database:",
+          safeDbError(sqliteErr)
+        );
+        process.exit(1);
+      }
+    }
+  } else {
+    try {
+      await prepareLocalSqlite(serverEnv, homeDir);
+    } catch (err) {
+      console.error("Failed to initialize local SQLite database:", safeDbError(err));
       process.exit(1);
     }
   }
@@ -483,7 +585,7 @@ async function startServer(homeDir, config, opts) {
       process.execPath,
       [nextBin, "build", "--webpack"],
       PKG_ROOT,
-      { ...generateEnv, MAILCAST_NEXT_OUTPUT: "standard" }
+      { ...serverEnv, NODE_ENV: "production", MAILCAST_NEXT_OUTPUT: "standard" }
     );
     launch = chooseServerLaunch(PKG_ROOT);
     if (launch.action === "rebuild") {
@@ -650,10 +752,11 @@ async function main() {
       // at /login can claim the initial admin password safely.
       config = createConfigObject({
         existing: config,
-        adminEmail: DEFAULT_ADMIN_EMAIL,
-        adminPasswordHash: "",
-        port: opts.port ?? DEFAULT_PORT,
-        host: opts.host ?? DEFAULT_HOST,
+        adminEmail: config?.adminEmail || DEFAULT_ADMIN_EMAIL,
+        adminPasswordHash: config?.adminPasswordHash || "",
+        port: opts.port ?? config?.port ?? DEFAULT_PORT,
+        host: opts.host ?? config?.host ?? DEFAULT_HOST,
+        databaseUrl: config?.databaseUrl || "",
       });
       saveConfig(homeDir, config);
     }

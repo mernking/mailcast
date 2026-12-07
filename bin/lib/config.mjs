@@ -21,6 +21,16 @@ export function getDataFilePath(homeDir) {
   return path.join(homeDir, "data.json");
 }
 
+export function getSqliteFilePath(homeDir) {
+  return path.join(homeDir, "mailcast.db");
+}
+
+/** Prisma SQLite URL for an absolute database file path. */
+export function toSqliteFileUrl(filePath) {
+  const abs = path.resolve(filePath).replace(/\\/g, "/");
+  return `file:${abs}`;
+}
+
 export function validatePort(raw) {
   const n = typeof raw === "number" ? raw : Number.parseInt(String(raw), 10);
   if (!Number.isInteger(n) || n < 1 || n > 65535) {
@@ -207,8 +217,10 @@ export function buildServerEnv({
   const dbUrl = config?.databaseUrl?.trim();
   if (dbUrl) {
     env.DATABASE_URL = dbUrl;
+    delete env.MAILCAST_SQLITE_URL;
   } else {
     delete env.DATABASE_URL;
+    env.MAILCAST_SQLITE_URL = toSqliteFileUrl(getSqliteFilePath(homeDir));
   }
 
   return env;
