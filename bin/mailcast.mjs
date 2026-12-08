@@ -225,6 +225,19 @@ async function runSetupWizard(homeDir, existing, forcedPort) {
     console.log("Notice: Non-Postgres URL ignored; using local SQLite.");
   }
 
+  console.log("");
+  console.log("Supabase Storage is optional and enables the media library and hosted email images.");
+  const supabaseUrlAnswer = await promptText(
+    'Supabase project URL (optional, enter "-" to clear)',
+    existing?.supabaseUrl || ""
+  );
+  const supabaseUrl = supabaseUrlAnswer === "-" ? "" : supabaseUrlAnswer;
+  const secretPrompt = existing?.supabaseSecretKey
+    ? "Supabase secret key (leave blank to keep current, enter - to clear)"
+    : 'Supabase secret key (optional, enter "-" to skip)';
+  const secretAnswer = await promptPassword(secretPrompt);
+  const supabaseSecretKey = secretAnswer === "-" ? "" : secretAnswer || existing?.supabaseSecretKey || "";
+
   const nextConfig = createConfigObject({
     existing,
     adminEmail,
@@ -232,6 +245,8 @@ async function runSetupWizard(homeDir, existing, forcedPort) {
     port,
     host: existing?.host || DEFAULT_HOST,
     databaseUrl,
+    supabaseUrl,
+    supabaseSecretKey,
   });
 
   const savedPath = saveConfig(homeDir, nextConfig);
@@ -242,6 +257,7 @@ async function runSetupWizard(homeDir, existing, forcedPort) {
       ? "Storage mode: PostgreSQL"
       : `Storage mode: Local SQLite (${getDataFilePath(homeDir)})`
   );
+  console.log(`Supabase media: ${supabaseUrl && supabaseSecretKey ? "configured" : "not configured (media uploads unavailable)"}`);
   console.log("");
 
   return nextConfig;
@@ -344,6 +360,7 @@ async function handleStatus(homeDir, opts) {
         config.databaseUrl ? "PostgreSQL" : `Local (${getDataFilePath(homeDir)})`
       }`
     );
+    console.log(`Media:       ${config.supabaseUrl && config.supabaseSecretKey ? "Supabase configured" : "Unavailable (configure with mailcast config)"}`);
   }
   console.log(
     `Server:      ${

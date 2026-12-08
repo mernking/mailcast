@@ -18,14 +18,22 @@ export interface StoredImage {
 }
 
 let client: SupabaseClient | null = null;
-const mockImages = new Map<string, StoredImage>();
 
 function isSupabaseConfigured(): boolean {
   return Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SECRET_KEY);
 }
 
+function requireSupabaseConfiguration(): void {
+  if (!isSupabaseConfigured()) {
+    throw new Error(
+      "Supabase media storage is not configured. Run `mailcast config` and provide the Supabase project URL and secret key to enable media storage."
+    );
+  }
+}
+
 function getClient(): SupabaseClient {
   if (client) return client;
+  requireSupabaseConfiguration();
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
   if (!url || !key) {
@@ -75,18 +83,7 @@ export async function uploadImageBytes(
     .slice(0, 32);
   const path = `${MEDIA_PREFIX}/${hash}.${extensionFor(mimeType)}`;
 
-  if (!isSupabaseConfigured()) {
-    const dataUrl = `data:${mimeType};base64,${Buffer.from(bytes).toString("base64")}`;
-    const stored: StoredImage = {
-      path,
-      url: dataUrl,
-      mimeType,
-      size: bytes.length,
-      createdAt: new Date().toISOString(),
-    };
-    mockImages.set(path, stored);
-    return stored;
-  }
+  requireSupabaseConfiguration();
 
   const { error } = await getClient()
     .storage.from(MEDIA_BUCKET)
@@ -117,9 +114,7 @@ export async function uploadDataUri(dataUri: string): Promise<StoredImage> {
 
 /** Return the permanent public URL for a stored path. */
 export function getPublicUrl(path: string): string {
-  if (!isSupabaseConfigured()) {
-    return mockImages.get(path)?.url ?? "";
-  }
+  requireSupabaseConfiguration();
   const url = process.env.SUPABASE_URL?.replace(/\/+$/, "");
   if (!url) throw new Error("SUPABASE_URL is not configured");
   return `${url}/storage/v1/object/public/${MEDIA_BUCKET}/${path}`;
@@ -179,11 +174,7 @@ export function hostInlineImages(html: string): Promise<string> {
 
 /** List uploaded media, newest first. */
 export async function listImages(): Promise<StoredImage[]> {
-  if (!isSupabaseConfigured()) {
-    return Array.from(mockImages.values()).sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt)
-    );
-  }
+  requireSupabaseConfiguration();
   const { data, error } = await getClient()
     .storage.from(MEDIA_BUCKET)
     .list(MEDIA_PREFIX, {
@@ -208,10 +199,7 @@ export async function deleteImage(path: string): Promise<void> {
   if (!path.startsWith(`${MEDIA_PREFIX}/`)) {
     throw new Error("Invalid media path");
   }
-  if (!isSupabaseConfigured()) {
-    mockImages.delete(path);
-    return;
-  }
+  requireSupabaseConfiguration();
   const { error } = await getClient()
     .storage.from(MEDIA_BUCKET)
     .remove([path]);

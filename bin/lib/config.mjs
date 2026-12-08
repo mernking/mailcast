@@ -138,6 +138,8 @@ export function createConfigObject({
   port = DEFAULT_PORT,
   host = DEFAULT_HOST,
   databaseUrl = "",
+  supabaseUrl,
+  supabaseSecretKey,
   appUrl = "",
 }) {
   const normalizedPort = validatePort(port);
@@ -150,6 +152,8 @@ export function createConfigObject({
     port: normalizedPort,
     host: (host || existing?.host || DEFAULT_HOST).trim() || DEFAULT_HOST,
     databaseUrl: (databaseUrl ?? existing?.databaseUrl ?? "").trim(),
+    supabaseUrl: (supabaseUrl ?? existing?.supabaseUrl ?? "").trim(),
+    supabaseSecretKey: (supabaseSecretKey ?? existing?.supabaseSecretKey ?? "").trim(),
     appUrl: (appUrl ?? existing?.appUrl ?? "").trim(),
     authSecret:
       existing?.authSecret || crypto.randomBytes(32).toString("base64url"),
@@ -205,6 +209,13 @@ export function buildServerEnv({
   if (config?.adminPasswordHash) {
     env.MAILCAST_ADMIN_PASSWORD_HASH = config.adminPasswordHash;
   }
+
+  const supabaseUrl = config?.supabaseUrl?.trim() || baseEnv.SUPABASE_URL?.trim();
+  const supabaseSecretKey = config?.supabaseSecretKey?.trim() || baseEnv.SUPABASE_SECRET_KEY?.trim();
+  if (supabaseUrl) env.SUPABASE_URL = supabaseUrl;
+  else delete env.SUPABASE_URL;
+  if (supabaseSecretKey) env.SUPABASE_SECRET_KEY = supabaseSecretKey;
+  else delete env.SUPABASE_SECRET_KEY;
 
   const dbUrl = config?.databaseUrl?.trim();
   if (dbUrl) {

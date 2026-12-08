@@ -35,7 +35,7 @@ function formatBytes(bytes: number): string {
 }
 
 export function MediaManager() {
-  const { data, loading, refetch } = useFetch<{ images: MediaImage[] }>("/api/media");
+  const { data, loading, error, refetch } = useFetch<{ images: MediaImage[] }>("/api/media");
   const images = data?.images ?? [];
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -135,6 +135,12 @@ export function MediaManager() {
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="aspect-square rounded-xl" />
           ))}
+        </div>
+      ) : error ? (
+        <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm">
+          <p className="font-medium">Media storage is unavailable</p>
+          <p className="mt-1 text-muted-foreground">{error}</p>
+          <p className="mt-2 text-muted-foreground">Configure a Supabase project URL and secret key with <code>mailcast config</code> to enable the media library. The rest of MailCast remains available.</p>
         </div>
       ) : images.length === 0 ? (
         <EmptyState
