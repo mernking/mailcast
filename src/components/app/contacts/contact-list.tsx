@@ -111,6 +111,7 @@ export function ContactList() {
   const [debouncedQ, setDebouncedQ] = useState("");
   const [page, setPage] = useState(1);
   const [addOpen, setAddOpen] = useState(false);
+  const [editingContact, setEditingContact] = useState<ContactItem | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -444,6 +445,7 @@ export function ContactList() {
                         key={c.id}
                         contact={c}
                         groups={groups}
+                        onEdit={() => setEditingContact(c)}
                         onDelete={() => setDeletingId(c.id)}
                         onAddedToGroup={refreshAll}
                         activeGroupId={
@@ -494,6 +496,16 @@ export function ContactList() {
         onOpenChange={setAddOpen}
         onAdded={() => refreshAll()}
         onGroupsChanged={() => refetchGroups()}
+      />
+
+      <EditContactDialog
+        contact={editingContact}
+        groups={groups}
+        onOpenChange={(open) => !open && setEditingContact(null)}
+        onSaved={() => {
+          setEditingContact(null);
+          refreshAll();
+        }}
       />
 
       <ImportDialog
@@ -647,12 +659,14 @@ function GroupRailRow({
 function ContactRow({
   contact,
   groups,
+  onEdit,
   onDelete,
   onAddedToGroup,
   activeGroupId,
 }: {
   contact: ContactItem;
   groups: GroupItem[];
+  onEdit: () => void;
   onDelete: () => void;
   onAddedToGroup: () => void;
   activeGroupId: string | null;
@@ -750,6 +764,15 @@ function ContactRow({
       </TableCell>
       <TableCell className="pr-4 text-right">
         <div className="inline-flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8"
+            aria-label="Edit contact"
+            onClick={onEdit}
+          >
+            <Pencil className="size-4" />
+          </Button>
           {activeGroupId ? (
             <Button
               variant="ghost"
@@ -816,6 +839,92 @@ function ContactRow({
         </div>
       </TableCell>
     </TableRow>
+  );
+}
+
+function EditContactDialog({
+  contact,
+  groups,
+  onOpenChange,
+  onSaved,
+}: {
+  contact: ContactItem | null;
+  groups: GroupItem[];
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => void;
+}) {
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [tags, setTags] = useState("");
+  const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!contact) return;
+    let cancelled = false;
+    setLoading(true);
+    apiFetch<ContactItem & { groupIds: string[] }>(`/api/contacts/${contact.id}`)
+      .then((item) => {
+        if (cancelled) return;
+        setEmail(item.email);
+        setName(item.name ?? "");
+        setTags(item.tags ?? "");
+        setSelectedGroups(item.groupIds ?? []);
+      })
+      .catch((err) => toast.error(err instanceof Error ? err.message : "Failed to load contact"))
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [contact]);
+
+  const submit = async () => {
+    if (!contact) return;
+    setSaving(true);
+    try {
+      await apiFetch(`/api/contacts/${contact.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ email, name, tags, groupIds: selectedGroups }),
+      });
+      toast.success("Contact updated");
+      onSaved();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update contact");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={!!contact} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Edit contact</DialogTitle>
+          <DialogDescription>Update the subscriber’s details and group memberships.</DialogDescription>
+        </DialogHeader>
+        {loading ? <div className="py-8 text-center text-sm text-muted-foreground">Loading contact…</div> : (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5"><Label htmlFor="edit-email">Email</Label><Input id="edit-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></div>
+            <div className="flex flex-col gap-1.5"><Label htmlFor="edit-name">Name</Label><Input id="edit-name" value={name} onChange={(event) => setName(event.target.value)} /></div>
+            <div className="flex flex-col gap-1.5"><Label htmlFor="edit-tags">Tags</Label><Input id="edit-tags" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="founders, weekly-digest" /><p className="text-xs text-muted-foreground">Comma-separated.</p></div>
+            <div className="flex flex-col gap-1.5">
+              <Label>Groups</Label>
+              {groups.length ? <div className="flex flex-wrap gap-2" role="group" aria-label="Groups">
+                {groups.map((group) => {
+                  const selected = selectedGroups.includes(group.id);
+                  return <button key={group.id} type="button" aria-pressed={selected} onClick={() => setSelectedGroups((current) => selected ? current.filter((id) => id !== group.id) : [...current, group.id])} className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${selected ? "border-foreground bg-foreground text-background" : "border-border text-muted-foreground hover:text-foreground"}`}>
+                    <span className="size-2 rounded-full" style={{ backgroundColor: group.color }} aria-hidden />{group.name}
+                  </button>;
+                })}
+              </div> : <p className="text-xs text-muted-foreground">No groups available.</p>}
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
+          <Button onClick={submit} disabled={saving || loading}>{saving ? <Loader2 className="size-4 animate-spin" /> : <Pencil className="size-4" />} Save changes</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

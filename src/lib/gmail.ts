@@ -3,7 +3,7 @@ import { decrypt } from "./crypto";
 import { renderEmailHtml, renderEmailText, type EmailContentType } from "./email-template";
 import { classifySendResult, type SendClassification } from "./send-result";
 import { inlineImagesToAttachments, type CidAttachment } from "./email-cid";
-import { hostInlineImages } from "./supabase-storage";
+import { hostInlineImages, isSupabaseConfigured } from "./supabase-storage";
 import { prepareTrackedHtml } from "./tracking-store";
 
 export interface SenderLike {
@@ -107,10 +107,16 @@ export async function sendCampaignEmail(args: SendCampaignArgs): Promise<SendRes
   // attachments so the email still renders.
   let finalHtml = html;
   let attachments: CidAttachment[] = [];
-  try {
-    finalHtml = await hostInlineImages(html);
-  } catch (err) {
-    console.error("[media] Supabase hosting failed, using CID fallback:", err);
+  if (isSupabaseConfigured()) {
+    try {
+      finalHtml = await hostInlineImages(html);
+    } catch (err) {
+      console.error("[media] Supabase hosting failed, using CID fallback:", err);
+      const cid = inlineImagesToAttachments(html);
+      finalHtml = cid.html;
+      attachments = cid.attachments;
+    }
+  } else {
     const cid = inlineImagesToAttachments(html);
     finalHtml = cid.html;
     attachments = cid.attachments;

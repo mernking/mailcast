@@ -26,7 +26,11 @@ Or without global installation:
 npx mailcast
 ```
 
-On first launch, `mailcast` opens an interactive configuration wizard in your terminal to set your admin email, create a password, choose a port (default `26474`), and choose storage mode (local SQLite at `~/.mailcast/mailcast.db` or optional PostgreSQL `DATABASE_URL`). The wizard also asks for optional Supabase project URL and secret key credentials for media storage. Without those credentials, the media library reports that storage is unavailable while the rest of MailCast continues to work. If PostgreSQL is unavailable, the CLI falls back to local SQLite. Once configured, MailCast starts on `http://localhost:26474` and opens automatically in your browser.
+On first launch, `mailcast` opens an interactive configuration wizard in your terminal to set your admin email, create a password, choose a port (default `26474`), and choose storage mode (local SQLite at `~/.mailcast/mailcast.db` or optional PostgreSQL `DATABASE_URL`). The wizard also asks for optional Supabase project URL and secret key credentials for media storage. Without those credentials, media uploads are disabled and the media page explains how to enable them; the rest of MailCast continues to work normally. If PostgreSQL is unavailable, the CLI falls back to local SQLite. Once configured, MailCast starts on `http://localhost:26474` and opens automatically in your browser.
+
+### Local hosting and unsubscribe links
+
+MailCast and its database can stay self-hosted on your own computer at `http://localhost:26474`. Unsubscribe links in newsletters must be reachable by recipients on the public internet: a recipient cannot open a `localhost` link on your computer. To provide working unsubscribe links, expose MailCast through a public HTTPS domain or tunnel and configure the public app URL (`APP_URL`) to that address. If MailCast is only available on localhost, recipients will not be able to use the unsubscribe link; your local self-hosted setup otherwise works as usual.
 
 ## CLI Commands
 
@@ -42,9 +46,12 @@ On first launch, `mailcast` opens an interactive configuration wizard in your te
 ## Features
 
 - **Direct Gmail SMTP**: Connect your Gmail or Google Workspace account with AES-256-GCM encrypted App Passwords.
+
+![](image_1.png)
 - **Email & Form Studios**: Drag-and-drop visual builders for newsletters and signup forms, plus a dynamic headless form API.
 - **Public Blog (`/blog`)**: Publish any newsletter to a clean public archive with merge tags and tracking pixels stripped.
 - **Unsubscribe Compliance**: Cryptographically signed `/unsubscribe` links, RFC 8058 one-click headers, and subscriber reason tracking.
+![](image_2.png)
 - **Automations & Telegram**: Visual workflow builder with scheduled cron triggers, delays, conditions, webhooks, and Telegram bot support.
 - **Multi-channel**: Email + Telegram broadcasts from a single workspace.
 
@@ -66,8 +73,6 @@ Or browse online: [docs](https://github.com/mernking/mailcast#readme)
 ## Support
 
 - File issues: [github.com/mernking/mailcast/issues](https://github.com/mernking/mailcast/issues)
-- Telegram: [t.me/mailcast](https://t.me/mailcast)
-
 ---
 
 © 2026 MailCast. Self-hosted & free as in freedom.

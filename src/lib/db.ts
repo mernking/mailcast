@@ -308,7 +308,13 @@ function delegate(model: string) {
     },
     upsert: async (args: Row) => {
       const found = await findUnique({ where: args.where });
-      return found ? (delegate(model) as any).update({ where: args.where, data: args.update }) : (delegate(model) as any).create({ data: args.create, include: args.include, select: args.select });
+      // Prisma treats an empty update object as a no-op. In particular,
+      // contact-group assignment upserts use update: {} to avoid duplicates.
+      return found
+        ? Object.keys(args.update ?? {}).length === 0
+          ? found
+          : (delegate(model) as any).update({ where: args.where, data: args.update })
+        : (delegate(model) as any).create({ data: args.create, include: args.include, select: args.select });
     },
     delete: async (args: Row) => {
       const found = await findUnique({ where: args.where });

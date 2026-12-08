@@ -3,15 +3,17 @@ import {
   deleteImage,
   getPublicUrl,
   listImages,
+  isSupabaseConfigured,
   uploadDataUri,
 } from "@/lib/supabase-storage";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  if (!isSupabaseConfigured()) return NextResponse.json({ images: [], configured: false });
   try {
     const images = await listImages();
-    return NextResponse.json({ images });
+    return NextResponse.json({ images, configured: true });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to list media";
     return NextResponse.json({ error: message }, { status: 500 });
@@ -19,6 +21,9 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json({ uploaded: false, configured: false });
+  }
   try {
     let body: unknown;
     try {

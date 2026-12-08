@@ -35,16 +35,18 @@ function formatBytes(bytes: number): string {
 }
 
 export function MediaManager() {
-  const { data, loading, error, refetch } = useFetch<{ images: MediaImage[] }>("/api/media");
+  const { data, loading, error, refetch } = useFetch<{ images: MediaImage[]; configured?: boolean }>("/api/media");
   const images = data?.images ?? [];
+  const configured = data?.configured !== false;
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState<MediaImage | null>(null);
   const [busy, setBusy] = useState(false);
 
   const uploadFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+    if (!configured || !files || files.length === 0) return;
     setUploading(true);
+    let uploadedCount = 0;
     try {
       for (const file of Array.from(files)) {
         if (!file.type.startsWith("image/")) {
@@ -57,12 +59,14 @@ export function MediaManager() {
           reader.onerror = () => reject(new Error("Failed to read file"));
           reader.readAsDataURL(file);
         });
-        await apiFetch("/api/media", {
+        const result = await apiFetch<{ uploaded?: boolean; configured?: boolean }>("/api/media", {
           method: "POST",
           body: JSON.stringify({ dataUri }),
         });
+        if (result.configured === false || result.uploaded === false) continue;
+        uploadedCount++;
       }
-      toast.success("Images uploaded");
+      if (uploadedCount > 0) toast.success(uploadedCount === 1 ? "Image uploaded" : "Images uploaded");
       refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Upload failed");
@@ -116,7 +120,7 @@ export function MediaManager() {
         <Button
           className="rounded-full"
           onClick={() => fileRef.current?.click()}
-          disabled={uploading}
+          disabled={loading || uploading || !configured}
         >
           {uploading ? (
             <Loader2 className="size-4 animate-spin" />
@@ -130,6 +134,13 @@ export function MediaManager() {
         </span>
       </div>
 
+      {!loading && !error && !configured && (
+        <div className="rounded-xl border bg-muted/30 p-4 text-sm">
+          <p className="font-medium">Media uploads are disabled</p>
+          <p className="mt-1 text-muted-foreground">Add a Supabase project URL and secret key with <code>mailcast config</code> to enable uploads. MailCast will keep running normally without them.</p>
+        </div>
+      )}
+
       {loading ? (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
@@ -142,13 +153,13 @@ export function MediaManager() {
           <p className="mt-1 text-muted-foreground">{error}</p>
           <p className="mt-2 text-muted-foreground">Configure a Supabase project URL and secret key with <code>mailcast config</code> to enable the media library. The rest of MailCast remains available.</p>
         </div>
-      ) : images.length === 0 ? (
+      ) : images.length === 0 && configured ? (
         <EmptyState
           icon={ImageIcon}
           title="No images yet"
           description="Upload an image to get a permanent public URL for your emails."
         />
-      ) : (
+      ) : images.length > 0 ? (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
           {images.map((image) => (
             <div
@@ -192,7 +203,7 @@ export function MediaManager() {
             </div>
           ))}
         </div>
-      )}
+      ) : null}
 
       <AlertDialog
         open={!!deleting}
