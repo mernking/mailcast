@@ -119,9 +119,9 @@ export function QuickCreateSenderDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Add Gmail sender</DialogTitle>
+          <DialogTitle>Add sender</DialogTitle>
           <DialogDescription>
-            Connect a Gmail or Google Workspace account using an App Password.
+            Connect a Gmail account using an App Password. For a custom SMTP server, use Dashboard → Senders → Add sender.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">

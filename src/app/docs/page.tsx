@@ -40,14 +40,15 @@ const SECTIONS = [
   },
   {
     id: "smtp",
-    title: "Gmail SMTP",
+    title: "Sending mail (Gmail or custom SMTP)",
     icon: Mail,
     intro:
-      "Connect your Gmail or Google Workspace account with an App Password. Credentials are AES-256-GCM encrypted at rest.",
+      "Send from Gmail, or bring your own SMTP server — any provider or your own mail server. Passwords are AES-256-GCM encrypted at rest and MailCast verifies the connection when you add a sender.",
     steps: [
-      "Enable 2FA on your Google account and generate an App Password.",
-      "Run `mailcast config` and enter your Gmail address and App Password.",
-      "MailCast sends each newsletter individually with merge tags — no blast-header spam risk.",
+      "Gmail: enable 2FA on your Google account and generate an App Password.",
+      "Custom SMTP: in Dashboard \u2192 Senders \u2192 Add sender, choose Custom SMTP and enter host, port (587 STARTTLS or 465 SSL/TLS), username, and password. Authentication can be turned off for relays that accept mail without login.",
+      "Run `mailcast config` for server/database settings; sender credentials are managed in the dashboard.",
+      "MailCast sends each newsletter individually with merge tags \u2014 no blast-header spam risk.",
     ],
   },
   {
@@ -111,7 +112,7 @@ export default function DocsPage() {
                 Documentation
               </h1>
               <p className="mt-4 max-w-2xl text-muted-foreground">
-                Self-hosted Gmail newsletter studio, drag-and-drop form builder,
+                Self-hosted newsletter studio (Gmail or custom SMTP), drag-and-drop form builder,
                 and multi-channel automation workspace.
               </p>
             </Reveal>

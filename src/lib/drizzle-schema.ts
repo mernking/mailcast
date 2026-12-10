@@ -56,6 +56,13 @@ function defineTables(dialect: Dialect) {
     id: id(), email: text("email", { notNull: true }),
     fromName: text("fromName", { notNull: true }),
     passwordEnc: text("passwordEnc", { notNull: true }),
+    // Custom SMTP endpoint. Null host = Gmail preset (smtp.gmail.com:465 SSL),
+    // so existing senders keep working without a data migration.
+    smtpHost: text("smtpHost"),
+    smtpPort: integer("smtpPort"),
+    smtpUser: text("smtpUser"),
+    smtpSecure: integer("smtpSecure", { boolean: true }),
+    smtpUseAuth: integer("smtpUseAuth", { boolean: true }),
     verified: integer("verified", { notNull: true, default: 0, boolean: true }),
     createdAt: date("createdAt", { notNull: true, defaultNow: true }),
     updatedAt: date("updatedAt", { notNull: true, defaultNow: true }),

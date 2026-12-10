@@ -5,41 +5,67 @@ import { classifySendResult, type SendClassification } from "./send-result";
 import { inlineImagesToAttachments, type CidAttachment } from "./email-cid";
 import { hostInlineImages, isSupabaseConfigured } from "./supabase-storage";
 import { prepareTrackedHtml } from "./tracking-store";
+import { resolveSenderSmtp, type SenderSmtpConfig } from "./sender-smtp";
 
 export interface SenderLike {
   email: string;
   fromName: string;
   passwordEnc: string;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
+  smtpUser?: string | null;
+  smtpSecure?: boolean | null;
+  smtpUseAuth?: boolean | null;
 }
 
 const cache = new Map<string, Transporter>();
 
+function transportOptions(sender: SenderLike): { config: SenderSmtpConfig; useAuth: boolean; key: string } {
+  const config = resolveSenderSmtp(sender);
+  if (sender.smtpHost && !sender.smtpHost.trim()) {
+    // unreachable: resolveSenderSmtp falls back to Gmail for blank hosts
+  }
+  const hasCustomHost = Boolean(sender.smtpHost?.trim());
+  const useAuth = hasCustomHost ? sender.smtpUseAuth !== false : true;
+  const key = `${config.host}:${config.port}:${config.secure}:${useAuth}:${config.user}:${sender.email}`;
+  return { config, useAuth, key };
+}
+
 function getTransport(sender: SenderLike): Transporter {
-  const existing = cache.get(sender.email);
+  const { config, useAuth, key } = transportOptions(sender);
+  const existing = cache.get(key);
   if (existing) return existing;
 
-  const password = decrypt(sender.passwordEnc);
+  const hasPassword = Boolean(sender.passwordEnc?.trim());
+  const shouldAuth = useAuth && hasPassword;
   const transport = nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-      user: sender.email,
-      pass: password,
-    },
-    // Gmail SMTP: smtp.gmail.com:465 (SSL) / 587 (STARTTLS)
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    ...(shouldAuth
+      ? { auth: { user: config.user, pass: decrypt(sender.passwordEnc) } }
+      : {}),
     pool: true,
     maxConnections: 1,
-    rateLimit: 4, // stay well under Gmail limits (~20/s hard ceiling)
+    rateLimit: 4,
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 30_000,
   });
 
   transport.on("error", (err) => {
     console.error(`[mail] SMTP transport error for ${sender.email}:`, err);
   });
 
-  cache.set(sender.email, transport);
+  cache.set(key, transport);
   return transport;
 }
 
-/** Verify the Gmail credentials work. Throws on failure. */
+function dropTransport(sender: SenderLike): void {
+  try { cache.delete(transportOptions(sender).key); } catch { cache.delete(sender.email); }
+}
+
+/** Verify the sender credentials work. Throws on failure. */
 export async function verifySender(sender: SenderLike): Promise<void> {
   const transport = getTransport(sender);
   await transport.verify();
@@ -161,7 +187,7 @@ export async function sendCampaignEmail(args: SendCampaignArgs): Promise<SendRes
     const message = err instanceof Error ? err.message : String(err);
     // Drop the cached transport on auth errors so a re-added password is used.
     if (/auth|credentials|535/i.test(message)) {
-      cache.delete(args.sender.email);
+      dropTransport(args.sender);
     }
     return { ok: false, accepted: [], rejected: [], pending: [], error: message };
   }
@@ -170,7 +196,7 @@ export async function sendCampaignEmail(args: SendCampaignArgs): Promise<SendRes
 /** Send a one-off test email to validate the sender setup. */
 export async function sendTestEmail(sender: SenderLike, to: string): Promise<SendResult> {
   const html = renderEmailHtml(
-    "## It works!\n\nThis is a test broadcast from **MailCast**. Your Gmail sender is connected and ready to send newsletters.",
+    "## It works!\n\nThis is a test broadcast from **MailCast**. Your sender is connected and ready to send newsletters.",
     { preheader: "Your MailCast test email", unsubscribeEmail: sender.email }
   );
   try {
@@ -185,7 +211,7 @@ export async function sendTestEmail(sender: SenderLike, to: string): Promise<Sen
     return classifySendResult(info);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (/auth|credentials|535/i.test(message)) cache.delete(sender.email);
+    if (/auth|credentials|535/i.test(message)) dropTransport(sender);
     return { ok: false, accepted: [], rejected: [], pending: [], error: message };
   }
 }

@@ -174,6 +174,11 @@ export async function POST(
       email: campaign.sender.email,
       fromName: campaign.sender.fromName,
       passwordEnc: campaign.sender.passwordEnc,
+      smtpHost: campaign.sender.smtpHost ?? null,
+      smtpPort: campaign.sender.smtpPort ?? null,
+      smtpUser: campaign.sender.smtpUser ?? null,
+      smtpSecure: campaign.sender.smtpSecure ?? null,
+      smtpUseAuth: campaign.sender.smtpUseAuth ?? null,
     };
 
     for (const recip of pending) {

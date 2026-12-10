@@ -113,6 +113,11 @@ export interface SendEmailInput {
     email: string;
     fromName: string;
     passwordEnc: string;
+    smtpHost?: string | null;
+    smtpPort?: number | null;
+    smtpUser?: string | null;
+    smtpSecure?: boolean | null;
+    smtpUseAuth?: boolean | null;
   };
   contactId?: string;
   campaignId?: string;
@@ -150,6 +155,11 @@ export interface EnrollmentWithRelations {
       email: string;
       fromName: string;
       passwordEnc: string;
+      smtpHost?: string | null;
+      smtpPort?: number | null;
+      smtpUser?: string | null;
+      smtpSecure?: boolean | null;
+      smtpUseAuth?: boolean | null;
     } | null;
   };
   contact: {
@@ -635,6 +645,11 @@ export function createAutomationEngine(deps: AutomationDeps) {
             email: en.workflow.sender.email,
             fromName: en.workflow.sender.fromName,
             passwordEnc: en.workflow.sender.passwordEnc,
+            smtpHost: en.workflow.sender.smtpHost ?? null,
+            smtpPort: en.workflow.sender.smtpPort ?? null,
+            smtpUser: en.workflow.sender.smtpUser ?? null,
+            smtpSecure: en.workflow.sender.smtpSecure ?? null,
+            smtpUseAuth: en.workflow.sender.smtpUseAuth ?? null,
           },
           contactId: en.contact.id,
           campaignId: data.campaignId,
@@ -869,7 +884,7 @@ export function createAutomationEngine(deps: AutomationDeps) {
           workflow: {
             include: {
               sender: {
-                select: { email: true, fromName: true, passwordEnc: true },
+                select: { email: true, fromName: true, passwordEnc: true, smtpHost: true, smtpPort: true, smtpUser: true, smtpSecure: true, smtpUseAuth: true },
               },
             },
           },

@@ -45,6 +45,13 @@ interface Sender {
   fromName: string;
   verified: boolean;
   createdAt: string;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
+  smtpUser?: string | null;
+  smtpSecure?: boolean | null;
+  smtpUseAuth?: boolean | null;
+  isCustomSmtp?: boolean;
+  displaySmtpUser?: string | null;
 }
 
 interface SenderListProps {
@@ -79,10 +86,10 @@ export function SenderList({ addDialogOpen, onAddDialogChange }: SenderListProps
     <div className="flex flex-col gap-6 max-w-4xl mx-auto w-full">
       <SectionHeading
         title="Senders"
-        description="The Gmail accounts you broadcast from. We use app passwords and store them encrypted."
+        description="The accounts you broadcast from — Gmail or your own SMTP server. Passwords are stored encrypted."
         action={
           <Button className="rounded-full" onClick={() => onAddDialogChange(true)}>
-            <Plus className="size-4" /> Add Gmail sender
+            <Plus className="size-4" /> Add sender
           </Button>
         }
       />
@@ -92,9 +99,9 @@ export function SenderList({ addDialogOpen, onAddDialogChange }: SenderListProps
       ) : senders.length === 0 ? (
         <EmptyState
           icon={Mail}
-          title="No Gmail senders yet"
-          description="Add a Gmail account with an app password to start broadcasting. Your password is encrypted with AES-256-GCM and never sent back to the client."
-          actionLabel="Add Gmail sender"
+          title="No senders yet"
+          description="Add a Gmail account with an app password, or connect any custom SMTP server, to start broadcasting. Passwords are encrypted and never sent back to the client."
+          actionLabel="Add sender"
           onAction={() => onAddDialogChange(true)}
         />
       ) : (
@@ -113,7 +120,7 @@ export function SenderList({ addDialogOpen, onAddDialogChange }: SenderListProps
       {/* Inline help when senders exist */}
       {senders.length > 0 && (
         <div className="bg-muted rounded-2xl p-4 text-sm text-muted-foreground leading-relaxed">
-          <strong className="text-foreground">App passwords:</strong> create one
+          <strong className="text-foreground">Gmail app passwords:</strong> create one
           at{" "}
           <a
             href="https://myaccount.google.com/security"
@@ -199,8 +206,9 @@ function SenderCard({
               )}
             </div>
             <div className="text-sm text-muted-foreground truncate">{sender.email}</div>
-            <div className="mt-1 flex items-center gap-3 text-xs text-muted-foreground">
-              <span>App password stored &middot; {"•".repeat(16)}</span>
+            <div className="mt-1 flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
+              <span>{sender.isCustomSmtp ? `Custom SMTP · ${sender.smtpHost}:${sender.smtpPort}` : "Gmail"}</span>
+              <span>{sender.smtpUseAuth === false ? "No authentication" : "Password stored"} &middot; {"•".repeat(16)}</span>
               <span>Added {fmtDate(sender.createdAt)}</span>
             </div>
           </div>

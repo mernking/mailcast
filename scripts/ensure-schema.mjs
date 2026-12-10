@@ -52,7 +52,46 @@ if (databaseUrl.startsWith("file:") || databaseUrl.startsWith("libsql:")) {
   } finally { await pool.end(); }
 }
 
+// Additive columns added after the initial schema. drizzle-kit push (below)
+// only runs when a whole table is missing, so existing installs need these
+// checked explicitly or inserts into SenderAccount would fail.
+const senderSmtpColumns = [
+  ["smtpHost", "TEXT"],
+  ["smtpPort", "INTEGER"],
+  ["smtpUser", "TEXT"],
+  ["smtpSecure", "INTEGER"],
+  ["smtpUseAuth", "INTEGER"],
+];
+
+async function ensureSenderSmtpColumns() {
+  if (databaseUrl.startsWith("file:") || databaseUrl.startsWith("libsql:")) {
+    const client = createClient({ url: databaseUrl });
+    try {
+      const result = await client.execute("PRAGMA table_info(SenderAccount)");
+      const present = new Set(result.rows.map((row) => String(row.name)));
+      for (const [name, type] of senderSmtpColumns) {
+        if (!present.has(name)) {
+          // SQLite column names are case-insensitive identifiers here; the
+          // schema uses camelCase column names.
+          await client.execute(`ALTER TABLE "SenderAccount" ADD COLUMN "${name}" ${type}`);
+        }
+      }
+    } finally { client.close(); }
+  } else {
+    const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 10_000 });
+    try {
+      const pgBool = new Set(["smtpSecure", "smtpUseAuth"]);
+      for (const [name] of senderSmtpColumns) {
+        await pool.query(
+          `ALTER TABLE "SenderAccount" ADD COLUMN IF NOT EXISTS "${name}" ${pgBool.has(name) ? "BOOLEAN" : name === "smtpPort" ? "INTEGER" : "TEXT"}`
+        );
+      }
+    } finally { await pool.end(); }
+  }
+}
+
 if (requiredTables.every((name) => existingTables.has(name))) {
+  await ensureSenderSmtpColumns();
   console.log("MailCast database schema is ready.");
   process.exit(0);
 }

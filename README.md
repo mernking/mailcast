@@ -2,11 +2,11 @@
 
 ![](image.png)
 
-Self-hosted Gmail newsletter studio, drag-and-drop form builder, public blog archive, and multi-channel automation workspace — runnable as a single CLI command.
+Self-hosted newsletter studio — send from Gmail or any custom SMTP server — with a drag-and-drop form builder, public blog archive, and multi-channel automation workspace, runnable as a single CLI command.
 
 [![npm version](https://img.shields.io/npm/v/mailcast?label=version)](https://www.npmjs.com/package/mailcast)
 [![npm downloads](https://img.shields.io/npm/dm/mailcast)](https://www.npmjs.com/package/mailcast)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![License: Source Available](https://img.shields.io/badge/license-source--available-green.svg)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/mernking/mailcast?style=social)](https://github.com/mernking/mailcast/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/mernking/mailcast?style=social)](https://github.com/mernking/mailcast/network/members)
 [![GitHub issues](https://img.shields.io/github/issues/mernking/mailcast)](https://github.com/mernking/mailcast/issues)
@@ -45,7 +45,7 @@ MailCast and its database can stay self-hosted on your own computer at `http://l
 
 ## Features
 
-- **Direct Gmail SMTP**: Connect your Gmail or Google Workspace account with AES-256-GCM encrypted App Passwords.
+- **Gmail or custom SMTP**: Connect Gmail/Google Workspace with an encrypted App Password, or bring any SMTP server (host, port 587 STARTTLS / 465 SSL, username, password — authentication optional for relays). The connection is verified on save.
 
 ![](image_1.png)
 - **Email & Form Studios**: Drag-and-drop visual builders for newsletters and signup forms, plus a dynamic headless form API.
@@ -53,11 +53,19 @@ MailCast and its database can stay self-hosted on your own computer at `http://l
 - **Unsubscribe Compliance**: Cryptographically signed `/unsubscribe` links, RFC 8058 one-click headers, and subscriber reason tracking.
 ![](image_2.png)
 - **Automations & Telegram**: Visual workflow builder with scheduled cron triggers, delays, conditions, webhooks, and Telegram bot support.
-- **Multi-channel**: Email + Telegram broadcasts from a single workspace.
+- **Multi-channel**: Email + Telegram broadcasts from a single workspace today, with WhatsApp, Instagram, SMS, Snapchat, and TikTok delivery on the [roadmap](ROADMAP.md) (official APIs, bring-your-own-credentials, per-channel opt-in).
+
+## Roadmap
+
+MailCast is expanding beyond email and Telegram to other inboxes — WhatsApp, Instagram, SMS, Snapchat, and TikTok — using each platform's official API with credentials you provide yourself. See [ROADMAP.md](ROADMAP.md) for the plan, sequencing, and what is out of scope (no unofficial automation or cold outreach).
+
+## License & self-hosting
+
+MailCast is free for everyone to use and self-host, with no licence fee and no restrictions on running it for your own newsletters or business. What you may not do without a separate commercial licence is monetise the codebase itself — selling it, or offering it to others as a paid hosted/managed service. See [LICENSE](LICENSE) for the full terms.
 
 ## Documentation
 
-Full docs live at [`/docs`](/docs) in the running app, covering installation, CLI reference, Gmail SMTP setup, automations, forms, and the public blog archive.
+Full docs live at [`/docs`](/docs) in the running app, covering installation, CLI reference, Gmail and custom SMTP setup, automations, forms, and the public blog archive.
 
 Or browse online: [docs](https://github.com/mernking/mailcast#readme)
 
@@ -75,4 +83,4 @@ Or browse online: [docs](https://github.com/mernking/mailcast#readme)
 - File issues: [github.com/mernking/mailcast/issues](https://github.com/mernking/mailcast/issues)
 ---
 
-© 2026 MailCast. Self-hosted & free as in freedom.
+© 2026 MailCast. Free to self-host — see [LICENSE](LICENSE).

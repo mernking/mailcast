@@ -1,0 +1,40 @@
+MailCast Source-Available License
+
+Copyright (c) 2026 MailCast contributors. All rights reserved.
+
+MailCast is free for everyone to use and self-host. You may download,
+install, run, and use MailCast on your own machines — for personal,
+internal, business, or organisational purposes — at no charge and with no
+licence fee.
+
+You may not monetise the MailCast codebase itself without a separate
+commercial licence from the copyright holders. In particular, without a
+commercial licence you may not:
+
+- sell, rent, lease, sublicense, or otherwise distribute MailCast, or a
+  modified version of it, for payment;
+- offer MailCast, or a modified version of it, to third parties as a
+  hosted, managed, SaaS, or subscription service for payment;
+- charge third parties for access to MailCast itself, as opposed to your
+  own goods, content, or services that you run MailCast alongside.
+
+Using MailCast to run your own newsletter, campaigns, or automations, and
+earning revenue from your own content or business through it, is allowed
+and is not monetising the codebase. This license places no limit on that.
+
+You may view, fork, and create derivative works of the source code for your
+own use. Derivative works that are distributed or offered commercially
+remain subject to this license, and may not be monetised without a
+commercial licence as described above.
+
+Commercial licences are available on request. Contact the project
+maintainers via the GitHub repository (https://github.com/mernking/mailcast)
+to obtain one.
+
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT
+OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
+THE USE OR OTHER DEALINGS IN THE SOFTWARE.
