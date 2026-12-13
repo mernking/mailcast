@@ -14,7 +14,7 @@ const requiredTables = [
   "SenderAccount", "Contact", "Campaign", "UnsubscribeRecord", "CampaignRecipient",
   "Form", "FormSubmission", "ContactGroup", "ContactGroupAssignment", "Workflow",
   "AutomationEnrollment", "Setting", "TrackingToken", "TrackingOpen", "TrackingEvent",
-  "EmailTemplate", "AdminUser", "AdminSession",
+  "EmailTemplate", "AdminUser", "AdminSession", "ApiToken",
 ];
 
 function resolveUrl(raw) {
@@ -108,9 +108,50 @@ async function ensureSenderSmtpColumns() {
   }
 }
 
+async function ensureApiTokenTable() {
+  if (databaseUrl.startsWith("file:") || databaseUrl.startsWith("libsql:")) {
+    const client = createClient({ url: databaseUrl });
+    try {
+      await client.execute(`CREATE TABLE IF NOT EXISTS "ApiToken" (
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "name" TEXT NOT NULL,
+        "tokenHash" TEXT NOT NULL UNIQUE,
+        "prefix" TEXT NOT NULL,
+        "scopes" TEXT NOT NULL DEFAULT '["read"]',
+        "userId" TEXT NOT NULL REFERENCES "AdminUser"("id") ON DELETE CASCADE,
+        "expiresAt" TEXT,
+        "revokedAt" TEXT,
+        "lastUsedAt" TEXT,
+        "createdAt" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`);
+      await client.execute(`CREATE INDEX IF NOT EXISTS "ApiToken_userId_idx" ON "ApiToken"("userId")`);
+      await client.execute(`CREATE INDEX IF NOT EXISTS "ApiToken_prefix_idx" ON "ApiToken"("prefix")`);
+    } finally { client.close(); }
+  } else {
+    const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 10_000 });
+    try {
+      await pool.query(`CREATE TABLE IF NOT EXISTS "ApiToken" (
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "name" TEXT NOT NULL,
+        "tokenHash" TEXT NOT NULL UNIQUE,
+        "prefix" TEXT NOT NULL,
+        "scopes" TEXT NOT NULL DEFAULT '["read"]',
+        "userId" TEXT NOT NULL REFERENCES "AdminUser"("id") ON DELETE CASCADE,
+        "expiresAt" TIMESTAMPTZ,
+        "revokedAt" TIMESTAMPTZ,
+        "lastUsedAt" TIMESTAMPTZ,
+        "createdAt" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`);
+      await pool.query(`CREATE INDEX IF NOT EXISTS "ApiToken_userId_idx" ON "ApiToken"("userId")`);
+      await pool.query(`CREATE INDEX IF NOT EXISTS "ApiToken_prefix_idx" ON "ApiToken"("prefix")`);
+    } finally { await pool.end(); }
+  }
+}
+
 if (requiredTables.every((name) => existingTables.has(name))) {
   await ensureSenderSmtpColumns();
   await ensureCampaignScheduleColumn();
+  await ensureApiTokenTable();
   console.log("MailCast database schema is ready.");
   process.exit(0);
 }

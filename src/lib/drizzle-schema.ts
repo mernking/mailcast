@@ -235,11 +235,24 @@ function defineTables(dialect: Dialect) {
     expiresIdx: index("AdminSession_expiresAt_idx").on(t.expiresAt),
   }));
 
+  const apiToken = makeTable("ApiToken", {
+    id: id(), name: text("name", { notNull: true }),
+    tokenHash: text("tokenHash", { notNull: true, unique: true }),
+    prefix: text("prefix", { notNull: true }),
+    scopes: text("scopes", { notNull: true, default: '["read"]' }),
+    userId: text("userId", { notNull: true }).references(() => adminUser.id, { onDelete: "cascade" }),
+    expiresAt: date("expiresAt"), revokedAt: date("revokedAt"), lastUsedAt: date("lastUsedAt"),
+    createdAt: date("createdAt", { notNull: true, defaultNow: true }),
+  }, (t: any) => ({
+    userIdx: index("ApiToken_userId_idx").on(t.userId),
+    prefixIdx: index("ApiToken_prefix_idx").on(t.prefix),
+  }));
+
   return {
     senderAccount, contact, campaign, unsubscribeRecord, campaignRecipient,
     form, formSubmission, contactGroup, contactGroupAssignment, workflow,
     automationEnrollment, setting, trackingToken, trackingOpen, trackingEvent,
-    emailTemplate, adminUser, adminSession,
+    emailTemplate, adminUser, adminSession, apiToken,
   };
 }
 
