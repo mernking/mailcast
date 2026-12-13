@@ -81,7 +81,7 @@ export function validateToolInput(tool: ToolDefinition, input: unknown): Record<
   const schema = (tool.inputSchema ?? {}) as {
     type?: string;
     required?: string[];
-    properties?: Record<string, { type?: string }>;
+    properties?: Record<string, { type?: string | string[] }>;
     additionalProperties?: boolean;
   };
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
@@ -103,12 +103,17 @@ export function validateToolInput(tool: ToolDefinition, input: unknown): Record<
       continue;
     }
     if (value === undefined || value === null) continue;
-    const expected = spec.type;
-    if (expected && expected !== "object" && typeOf(value) !== expected) {
-      throw new ToolValidationError(`Field "${key}" must be of type ${expected}, got ${typeOf(value)}`);
+    const expected = spec.type as string | string[] | undefined;
+    const expectedList = expected === undefined ? [] : Array.isArray(expected) ? expected : [expected];
+    if (expectedList.length && !expectedList.includes("object") && !expectedList.some((t) => typeOf(value) === t)) {
+      throw new ToolValidationError(`Field "${key}" must be of type ${expectedList.join(" or ")}, got ${typeOf(value)}`);
     }
-    if (expected === "object" && (typeof value !== "object" || Array.isArray(value))) {
+    if (expectedList.includes("object") && (typeof value !== "object" || Array.isArray(value))) {
       throw new ToolValidationError(`Field "${key}" must be an object, got ${typeOf(value)}`);
+    }
+    // `anyOf`/`oneOf` schemas are validated by tool handlers (richer rules).
+    if (Array.isArray((spec as { anyOf?: unknown }).anyOf) && expectedList.length === 0) {
+      // fall through: handler decides
     }
   }
   return obj;

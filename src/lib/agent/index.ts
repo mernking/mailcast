@@ -13,6 +13,8 @@ import { sendCampaignEmail, sendTestEmail } from "../gmail.ts";
 import { createStoreTools, setAgentMailSenders } from "./tools-store.ts";
 import { createWorkflowTools } from "./tools-workflow.ts";
 import { enrollContact, processDueEnrollments, runCronWorkflow } from "../automation.ts";
+import { createAudienceTools } from "./tools-audience.ts";
+import { createProductionAudienceDeps } from "./prod-deps.ts";
 
 // Pure builder tools (read risk, no db).
 import "./tools-email.ts";
@@ -26,6 +28,7 @@ export function initAgentTools(): void {
   setAgentMailSenders({ sendCampaignEmail, sendTestEmail });
   createStoreTools(db as never);
   createWorkflowTools(db as never, { enrollContact, processDueEnrollments, runCronWorkflow });
+  createAudienceTools(db as never, createProductionAudienceDeps({ enrollContact: enrollContact as never, processDueEnrollments }) as never);
 }
 
 export { listTools, getTool, callTool, ConfirmationRequiredError, ToolValidationError } from "./registry.ts";
