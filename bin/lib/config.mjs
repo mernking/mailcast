@@ -194,10 +194,10 @@ export function createConfigObject({
   supabaseUrl,
   supabaseSecretKey,
   appUrl = "",
-  openaiApiKey = "",
-  anthropicApiKey = "",
-  openaiModel = "",
-  anthropicModel = "",
+  openaiApiKey,
+  anthropicApiKey,
+  openaiModel,
+  anthropicModel,
 }) {
   const normalizedPort = validatePort(port);
   return {

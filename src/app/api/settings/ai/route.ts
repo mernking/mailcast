@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { mirrorBuiltinsToConfigFile } from "@/lib/agent/config-mirror";
 import {
   getProviderSettingsStatus,
   saveProviderSettings,
@@ -114,6 +115,12 @@ export async function PUT(req: NextRequest) {
     }
 
     await saveProviderSettings(db as never, toSave);
+    // Durable mirror into ~/.mailcast/config.json when the CLI config
+    // exists, so CLI production starts keep the same providers.
+    mirrorBuiltinsToConfigFile({
+      openai: toSave.openai ?? undefined,
+      anthropic: toSave.anthropic ?? undefined,
+    });
     const status = await getProviderSettingsStatus(db as never);
     return NextResponse.json({ ok: true, ...status });
   } catch (err) {
@@ -139,6 +146,10 @@ export async function DELETE(req: NextRequest) {
         providers: existing.filter((p) => p.id !== provider),
       });
     }
+    mirrorBuiltinsToConfigFile({
+      openai: provider === "openai" ? null : undefined,
+      anthropic: provider === "anthropic" ? null : undefined,
+    });
     const status = await getProviderSettingsStatus(db as never);
     return NextResponse.json({ ok: true, ...status });
   } catch (err) {
