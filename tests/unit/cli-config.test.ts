@@ -32,6 +32,13 @@ test("DEFAULT_PORT is 26474 and parseCliArgs parses commands and flags", () => {
     reconfigure: false,
     help: false,
     version: false,
+    tokenAction: undefined,
+    scopes: undefined,
+    tokenName: undefined,
+    tokenId: undefined,
+    goal: undefined,
+    yes: false,
+    json: false,
   });
 
   const cfgCmd = parseCliArgs(["config", "--port", "27000", "--no-open"]);

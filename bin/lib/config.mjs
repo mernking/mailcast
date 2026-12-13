@@ -38,6 +38,13 @@ export function parseCliArgs(argv) {
     reconfigure: false,
     help: false,
     version: false,
+    tokenAction: undefined,
+    scopes: undefined,
+    tokenName: undefined,
+    tokenId: undefined,
+    goal: undefined,
+    yes: false,
+    json: false,
   };
 
   let positionalSet = false;
@@ -54,6 +61,33 @@ export function parseCliArgs(argv) {
       if (!positionalSet) {
         opts.command = "config";
       }
+    } else if (arg === "--yes" || arg === "-y") {
+      opts.yes = true;
+    } else if (arg === "--json") {
+      opts.json = true;
+    } else if (arg === "--scope" || arg === "--scopes") {
+      const next = argv[++i];
+      if (!next) throw new Error(`${arg} requires a scope (read, write, send, admin).`);
+      const list = next.includes(",") ? next.split(",").map((v) => v.trim()).filter(Boolean) : [next.trim()];
+      opts.scopes = [...(opts.scopes ?? []), ...list];
+    } else if (arg.startsWith("--scope=") || arg.startsWith("--scopes=")) {
+      const value = arg.slice(arg.indexOf("=") + 1);
+      const list = value.includes(",") ? value.split(",").map((v) => v.trim()).filter(Boolean) : [value.trim()];
+      opts.scopes = [...(opts.scopes ?? []), ...list];
+    } else if (arg === "--name") {
+      const next = argv[++i];
+      if (!next) throw new Error("--name requires a value.");
+      opts.tokenName = next.trim();
+      opts.name = next.trim();
+    } else if (arg.startsWith("--name=")) {
+      opts.tokenName = arg.slice("--name=".length).trim();
+      opts.name = opts.tokenName;
+    } else if (arg === "--id") {
+      const next = argv[++i];
+      if (!next) throw new Error("--id requires a value.");
+      opts.tokenId = next.trim();
+    } else if (arg.startsWith("--id=")) {
+      opts.tokenId = arg.slice("--id=".length).trim();
     } else if (arg === "--no-open") {
       opts.open = false;
     } else if (arg === "--open") {
@@ -79,6 +113,25 @@ export function parseCliArgs(argv) {
         opts.reconfigure = true;
       } else if (arg === "status") {
         opts.command = "status";
+      } else if (arg === "token") {
+        opts.command = "token";
+        const action = argv[++i];
+        if (!["create", "list", "revoke"].includes(action)) {
+          throw new Error(`Unknown token action "${action ?? ""}". Use: mailcast token create|list|revoke`);
+        }
+        opts.tokenAction = action;
+      } else if (arg === "agent") {
+        opts.command = "agent";
+        const rest = [];
+        while (i + 1 < argv.length) {
+          const next = argv[++i];
+          if (next === "-y" || next === "--yes") { opts.yes = true; continue; }
+          if (next === "--json") { opts.json = true; continue; }
+          rest.push(next);
+        }
+        opts.goal = rest.join(" ").trim();
+        if (!opts.goal) throw new Error(`mailcast agent requires a goal, e.g. mailcast agent "send the spring newsletter"`);
+        break;
       } else if (arg === "help") {
         opts.command = "help";
         opts.help = true;
@@ -141,6 +194,10 @@ export function createConfigObject({
   supabaseUrl,
   supabaseSecretKey,
   appUrl = "",
+  openaiApiKey = "",
+  anthropicApiKey = "",
+  openaiModel = "",
+  anthropicModel = "",
 }) {
   const normalizedPort = validatePort(port);
   return {
@@ -155,6 +212,10 @@ export function createConfigObject({
     supabaseUrl: (supabaseUrl ?? existing?.supabaseUrl ?? "").trim(),
     supabaseSecretKey: (supabaseSecretKey ?? existing?.supabaseSecretKey ?? "").trim(),
     appUrl: (appUrl ?? existing?.appUrl ?? "").trim(),
+    openaiApiKey: (openaiApiKey ?? existing?.openaiApiKey ?? "").trim(),
+    anthropicApiKey: (anthropicApiKey ?? existing?.anthropicApiKey ?? "").trim(),
+    openaiModel: (openaiModel ?? existing?.openaiModel ?? "").trim(),
+    anthropicModel: (anthropicModel ?? existing?.anthropicModel ?? "").trim(),
     authSecret:
       existing?.authSecret || crypto.randomBytes(32).toString("base64url"),
     encryptionKey:
@@ -216,6 +277,19 @@ export function buildServerEnv({
   else delete env.SUPABASE_URL;
   if (supabaseSecretKey) env.SUPABASE_SECRET_KEY = supabaseSecretKey;
   else delete env.SUPABASE_SECRET_KEY;
+
+  const openaiApiKey = config?.openaiApiKey?.trim() || baseEnv.OPENAI_API_KEY?.trim();
+  const anthropicApiKey = config?.anthropicApiKey?.trim() || baseEnv.ANTHROPIC_API_KEY?.trim();
+  if (openaiApiKey) env.OPENAI_API_KEY = openaiApiKey;
+  else delete env.OPENAI_API_KEY;
+  if (anthropicApiKey) env.ANTHROPIC_API_KEY = anthropicApiKey;
+  else delete env.ANTHROPIC_API_KEY;
+  const openaiModel = config?.openaiModel?.trim() || baseEnv.OPENAI_MODEL?.trim();
+  const anthropicModel = config?.anthropicModel?.trim() || baseEnv.ANTHROPIC_MODEL?.trim();
+  if (openaiModel) env.OPENAI_MODEL = openaiModel;
+  else delete env.OPENAI_MODEL;
+  if (anthropicModel) env.ANTHROPIC_MODEL = anthropicModel;
+  else delete env.ANTHROPIC_MODEL;
 
   const dbUrl = config?.databaseUrl?.trim();
   if (dbUrl) {

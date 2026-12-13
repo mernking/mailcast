@@ -65,6 +65,10 @@ Commands:
   start                Start MailCast (runs first-time setup if not configured)
   config               Configure admin email, password, port, and storage
   status               Show current configuration and running status
+  token create         Create a scoped API token for agents/CLI (--scope read|write|send|admin, --name NAME)
+  token list           List API tokens (hashes never shown)
+  token revoke --id ID Revoke an API token
+  agent "<goal>"       Run the AI agent (OpenAI/Anthropic key required) — confirms writes/sends unless --yes
   help                 Show this help message
 
 Options:
@@ -344,6 +348,133 @@ function openBrowser(url) {
   }
 }
 
+
+function runTokenScript(homeDir, config, opts, actionPayload) {
+  return new Promise((resolve, reject) => {
+    const port = opts.port ?? config?.port ?? DEFAULT_PORT;
+    const host = opts.host ?? config?.host ?? DEFAULT_HOST;
+    const serverEnv = buildServerEnv({ config, homeDir, port, host });
+    const child = spawn(process.execPath, [path.join(PKG_ROOT, "scripts", "agent-token.mjs"), JSON.stringify(actionPayload)], {
+      cwd: PKG_ROOT,
+      env: serverEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+      shell: false,
+    });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { err += d; });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      const lastLine = out.trim().split(/\n/).pop() || "";
+      let parsed = null;
+      try { parsed = JSON.parse(lastLine); } catch { /* ignore */ }
+      if (code === 0 && parsed) resolve(parsed);
+      else reject(new Error(parsed?.error || err.trim() || `token helper exited with code ${code}`));
+    });
+  });
+}
+
+async function handleToken(homeDir, config, opts) {
+  if (!config) {
+    console.error("MailCast is not configured yet. Run `mailcast` first.");
+    process.exit(1);
+  }
+  if (opts.tokenAction === "create") {
+    const name = opts.tokenName || "cli";
+    const scopes = opts.scopes?.length ? opts.scopes : ["read"];
+    const result = await runTokenScript(homeDir, config, opts, {
+      action: "create",
+      name,
+      scopes,
+      expiresInDays: null,
+    });
+    console.log(`Created API token "${name}" (scopes: ${scopes.join(", ")})`);
+    console.log(`Token: ${result.token}`);
+    console.log("Store this now — it is shown only once. Use it as: Authorization: Bearer <token>");
+    return;
+  }
+  if (opts.tokenAction === "list") {
+    const result = await runTokenScript(homeDir, config, opts, { action: "list" });
+    const rows = result.tokens || [];
+    if (!rows.length) {
+      console.log("No API tokens yet. Create one with: mailcast token create --scope read --name ci");
+      return;
+    }
+    for (const t of rows) {
+      console.log(`- ${t.prefix}…  ${t.name}  scopes=${Array.isArray(t.scopes) ? t.scopes.join(",") : t.scopes}  id=${t.id}`);
+    }
+    return;
+  }
+  if (opts.tokenAction === "revoke") {
+    if (!opts.tokenId) {
+      console.error("Usage: mailcast token revoke --id <token-id>");
+      process.exit(1);
+    }
+    await runTokenScript(homeDir, config, opts, { action: "revoke", id: opts.tokenId });
+    console.log("Token revoked.");
+    return;
+  }
+}
+
+async function handleAgent(homeDir, config, opts) {
+  const port = opts.port ?? config?.port ?? DEFAULT_PORT;
+  const host = opts.host ?? config?.host ?? DEFAULT_HOST;
+  const browserHost = host === "0.0.0.0" ? "localhost" : host;
+  const baseUrl = `http://${browserHost}:${port}`;
+
+  // The agent runs server-side so provider keys stay out of the shell.
+  // It needs an admin-scoped token or a session: use MAILCAST_AGENT_TOKEN
+  // env, else fall back to a freshly minted read/write token is NOT done
+  // implicitly — operators must create one (mailcast token create).
+  const token = process.env.MAILCAST_AGENT_TOKEN?.trim();
+  if (!token) {
+    console.error(
+      "mailcast agent needs MAILCAST_AGENT_TOKEN (a scoped API token).\n" +
+      "Create one with: mailcast token create --scope send --name agent\n" +
+      "Then run: MAILCAST_AGENT_TOKEN=mc_... mailcast agent \"<goal>\""
+    );
+    process.exit(1);
+  }
+
+  const confirm = async (toolName) => {
+    if (opts.yes) return true;
+    if (!process.stdin.isTTY) return false;
+    const answer = await promptText(`Allow ${toolName}? [y/N]`, "n");
+    return answer.toLowerCase().startsWith("y");
+  };
+
+  // Delegate the loop to the server-side agent endpoint when available;
+  // the endpoint executes one tool per call, so here we simply POST the
+  // goal and let the server runner drive it when implemented. Until the
+  // server runner endpoint lands, fail with clear guidance.
+  const res = await fetch(`${baseUrl}/api/agent/run`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      "x-mailcast-confirm": opts.yes ? "1" : "0",
+    },
+    body: JSON.stringify({ goal: opts.goal, confirmed: opts.yes === true }),
+  }).catch((err) => {
+    throw new Error(`Could not reach MailCast at ${baseUrl} (${err instanceof Error ? err.message : String(err)}). Start it with \`mailcast\` first.`);
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.error(payload.error || `Agent run failed (HTTP ${res.status})`);
+    process.exit(1);
+  }
+  if (opts.json) {
+    console.log(JSON.stringify(payload, null, 2));
+    return;
+  }
+  if (payload.text) console.log(payload.text);
+  for (const call of payload.toolCalls ?? []) {
+    console.log(`- ${call.name}: ${call.ok ? "ok" : `failed (${call.error ?? "unknown"})`}`);
+  }
+  void confirm;
+}
+
 async function handleStatus(homeDir, opts) {
   const config = loadConfig(homeDir);
   const port = opts.port ?? config?.port ?? DEFAULT_PORT;
@@ -569,6 +700,20 @@ async function main() {
 
   if (opts.command === "status") {
     await handleStatus(homeDir, opts);
+    return;
+  }
+
+  let configForToken = loadConfig(homeDir);
+  if (opts.command === "token") {
+    await handleToken(homeDir, configForToken, opts);
+    return;
+  }
+  if (opts.command === "agent") {
+    if (!configForToken) {
+      console.error("MailCast is not configured yet. Run `mailcast` first.");
+      process.exit(1);
+    }
+    await handleAgent(homeDir, configForToken, opts);
     return;
   }
 

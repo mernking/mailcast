@@ -30,6 +30,12 @@ export async function proxy(req: NextRequest) {
 
   if (pathname.startsWith("/api/")) {
     const token = cookieToken || extractBearerToken(req);
+    // Scoped API tokens (mc_...) are verified by route handlers against
+    // the database (the proxy is edge-runtime and cannot query it).
+    // Let them through here; handlers return 401 when invalid/expired.
+    if (token && token.startsWith("mc_")) {
+      return NextResponse.next();
+    }
     const claims = token ? await verifySessionToken(token) : null;
     if (!claims) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
