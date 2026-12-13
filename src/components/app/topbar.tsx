@@ -1,11 +1,12 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { Menu } from "lucide-react";
+import { Bot, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useState } from "react";
 import { Sidebar } from "./sidebar";
+import { AgentPanel } from "./agent/agent-panel";
 
 const TITLES: Record<string, string> = {
   "/dashboard": "Overview",
@@ -25,6 +26,7 @@ interface TopbarProps {
 export function Topbar({ action }: TopbarProps) {
   const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
 
   let title = TITLES[pathname] ?? "Dashboard";
   if (!title || title === "Dashboard") {
@@ -53,7 +55,19 @@ export function Topbar({ action }: TopbarProps) {
         </h2>
       </div>
 
-      <div className="flex items-center gap-2">{action}</div>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          className="rounded-full gap-1.5"
+          onClick={() => setAgentOpen(true)}
+          aria-label="Open MailCast agent"
+        >
+          <Bot className="size-4" /> <span className="hidden sm:inline">Agent</span>
+        </Button>
+        {action}
+      </div>
+      <AgentPanel open={agentOpen} onOpenChange={setAgentOpen} />
 
       <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <SheetContent
