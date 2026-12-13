@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -378,17 +378,32 @@ interface AiProviderStatus {
   configured: boolean;
   source: "settings" | "env" | null;
   model: string | null;
+  label?: string;
+  kind?: string;
+  baseUrl?: string;
 }
 
 interface AiSettingsStatus {
   openai: AiProviderStatus;
   anthropic: AiProviderStatus;
+  providers: Record<string, AiProviderStatus>;
+  activeProviderId: string | null;
 }
 
 interface AiModelOption {
   id: string;
   label: string;
-  provider: "openai" | "anthropic";
+  provider: string;
+  providerLabel?: string;
+}
+
+interface CustomProviderDraft {
+  id: string;
+  label: string;
+  kind: "openai-compatible" | "anthropic";
+  baseUrl: string;
+  apiKey: string;
+  model: string;
 }
 
 const AI_PROVIDERS: Array<{ name: "openai" | "anthropic"; label: string; placeholder: string; helpUrl: string }> = [
@@ -396,8 +411,19 @@ const AI_PROVIDERS: Array<{ name: "openai" | "anthropic"; label: string; placeho
   { name: "anthropic", label: "Anthropic", placeholder: "sk-ant-…", helpUrl: "https://console.anthropic.com/settings/keys" },
 ];
 
+const CUSTOM_PRESETS: Array<{ id: string; label: string; baseUrl: string }> = [
+  { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" },
+  { id: "groq", label: "Groq", baseUrl: "https://api.groq.com/openai/v1" },
+  { id: "together", label: "Together", baseUrl: "https://api.together.xyz/v1" },
+  { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1" },
+  { id: "mistral", label: "Mistral", baseUrl: "https://api.mistral.ai/v1" },
+  { id: "ollama", label: "Ollama (local)", baseUrl: "http://localhost:11434/v1" },
+  { id: "lmstudio", label: "LM Studio (local)", baseUrl: "http://localhost:1234/v1" },
+];
+
 /** AI provider keys card. Keys live in Settings (encrypted at rest);
- *  the agent panel only picks a model, never manages keys. */
+ *  the agent panel only picks a model, never manages keys. Built-ins
+ *  (OpenAI/Anthropic) sit beside custom providers with their own URLs. */
 function AiProvidersCard() {
   const { data: status, loading, refetch } = useFetch<AiSettingsStatus>("/api/settings/ai");
   const [keys, setKeys] = useState<Record<string, string>>({ openai: "", anthropic: "" });
@@ -406,13 +432,25 @@ function AiProvidersCard() {
   const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const [fetching, setFetching] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<CustomProviderDraft[]>([]);
 
-  const loadModels = async (providerName: string) => {
-    setFetching(providerName);
+  const customs = useMemo(() => {
+    const fromStatus = Object.entries(status?.providers ?? {}).map(([id, st]) => ({
+      id,
+      label: st.label ?? id,
+      kind: (st.kind === "anthropic" ? "anthropic" : "openai-compatible") as CustomProviderDraft["kind"],
+      baseUrl: st.baseUrl ?? "",
+      model: st.model ?? "",
+    }));
+    return fromStatus;
+  }, [status]);
+
+  const loadModels = async (providerId: string) => {
+    setFetching(providerId);
     try {
-      const res = await apiFetch<{ models: AiModelOption[] }>(`/api/settings/ai/models?provider=${providerName}`);
-      setAvailable(res.models ?? []);
-      toast.success(`Loaded ${(res.models ?? []).length} ${providerName} models`);
+      const res = await apiFetch<{ models: AiModelOption[] }>(`/api/settings/ai/models?provider=${encodeURIComponent(providerId)}`);
+      setAvailable((prev) => [...prev.filter((m) => m.provider !== providerId), ...(res.models ?? [])]);
+      toast.success(`Loaded ${(res.models ?? []).length} models for ${providerId}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to load models");
     } finally {
@@ -420,7 +458,7 @@ function AiProvidersCard() {
     }
   };
 
-  const save = async (providerName: "openai" | "anthropic", verify: boolean) => {
+  const saveBuiltin = async (providerName: "openai" | "anthropic", verify: boolean) => {
     const key = keys[providerName]?.trim();
     const model = models[providerName]?.trim();
     if (!key) return toast.error(`Paste the ${providerName} API key first`);
@@ -441,10 +479,10 @@ function AiProvidersCard() {
     }
   };
 
-  const remove = async (providerName: "openai" | "anthropic") => {
-    setSaving(providerName);
+  const remove = async (providerId: string) => {
+    setSaving(providerId);
     try {
-      await apiFetch(`/api/settings/ai?provider=${providerName}`, { method: "DELETE" });
+      await apiFetch(`/api/settings/ai?provider=${encodeURIComponent(providerId)}`, { method: "DELETE" });
       toast.success("Provider removed");
       refetch();
     } catch (err) {
@@ -454,6 +492,28 @@ function AiProvidersCard() {
     }
   };
 
+  const saveCustoms = async (verify: boolean) => {
+    const valid = drafts.filter((d) => d.id.trim() && d.baseUrl.trim() && d.apiKey.trim() && d.model.trim());
+    if (!valid.length) return toast.error("Fill in id, base URL, key, and model for the custom provider");
+    setSaving("customs");
+    try {
+      await apiFetch("/api/settings/ai", {
+        method: "PUT",
+        body: JSON.stringify({ providers: valid, activeProviderId: status?.activeProviderId ?? undefined, verify }),
+      });
+      toast.success(`Custom providers saved${verify ? " and verified" : ""}`);
+      setDrafts([]);
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save custom providers");
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const updateDraft = (index: number, patch: Partial<CustomProviderDraft>) =>
+    setDrafts((prev) => prev.map((d, i) => (i === index ? { ...d, ...patch } : d)));
+
   return (
     <Card>
       <CardHeader>
@@ -461,7 +521,7 @@ function AiProvidersCard() {
           <Bot className="size-4" /> AI providers
         </CardTitle>
         <CardDescription>
-          Keys for the agent (OpenAI / Anthropic). Stored encrypted on this server only — the agent panel picks a model, it never handles keys.
+          OpenAI and Anthropic built in, plus any custom provider with its own URL (OpenRouter, Ollama, Groq, your own gateway…). Keys are encrypted on this server only — the agent panel picks a model, it never handles keys.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
@@ -470,7 +530,8 @@ function AiProvidersCard() {
             <Loader2 className="size-4 animate-spin" /> Checking AI configuration…
           </div>
         ) : (
-          AI_PROVIDERS.map((p) => {
+          <>
+          {AI_PROVIDERS.map((p) => {
             const st = status?.[p.name];
             const modelOptions = available.filter((m) => m.provider === p.name);
             return (
@@ -532,7 +593,7 @@ function AiProvidersCard() {
                     ) : (
                       <Input
                         id={`ai-model-${p.name}`}
-                        placeholder={st?.model ?? "gpt-4o-mini / claude-sonnet-4-5"}
+                        placeholder={st?.model ?? (p.name === "openai" ? "gpt-4o-mini" : "claude-sonnet-4-5")}
                         value={models[p.name] ?? ""}
                         onChange={(e) => setModels((prev) => ({ ...prev, [p.name]: e.target.value }))}
                         className="flex-1 font-mono text-xs"
@@ -542,14 +603,14 @@ function AiProvidersCard() {
                       {fetching === p.name ? <Loader2 className="size-4 animate-spin" /> : null} Fetch models
                     </Button>
                   </div>
-                  <p className="text-xs text-muted-foreground">Fetch models after saving a key (or set OPENAI_API_KEY / ANTHROPIC_API_KEY in the environment).</p>
+                  <p className="text-xs text-muted-foreground">Fetch models after saving a key (or set {p.name === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"} in the environment).</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" className="rounded-full" onClick={() => void save(p.name, true)} disabled={saving === p.name || !(keys[p.name] ?? "").trim()}>
+                  <Button size="sm" className="rounded-full" onClick={() => void saveBuiltin(p.name, true)} disabled={saving === p.name || !(keys[p.name] ?? "").trim()}>
                     {saving === p.name ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
                     Save &amp; verify
                   </Button>
-                  <Button size="sm" variant="outline" className="rounded-full" onClick={() => void save(p.name, false)} disabled={saving === p.name || !(keys[p.name] ?? "").trim()}>
+                  <Button size="sm" variant="outline" className="rounded-full" onClick={() => void saveBuiltin(p.name, false)} disabled={saving === p.name || !(keys[p.name] ?? "").trim()}>
                     Save without verifying
                   </Button>
                   {st?.configured && st.source === "settings" && (
@@ -566,12 +627,128 @@ function AiProvidersCard() {
                 </div>
               </div>
             );
-          })
+          })}
+
+          <Separator />
+
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <h3 className="text-sm font-medium">Custom providers</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {CUSTOM_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      setDrafts((prev) => [
+                        ...prev.filter((d) => d.id !== preset.id),
+                        { id: preset.id, label: preset.label, kind: "openai-compatible", baseUrl: preset.baseUrl, apiKey: "", model: "" },
+                      ])
+                    }
+                    className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    + {preset.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDrafts((prev) => [...prev, { id: "", label: "", kind: "openai-compatible", baseUrl: "https://", apiKey: "", model: "" }])
+                  }
+                  className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-muted"
+                >
+                  + Custom URL
+                </button>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Any OpenAI-compatible endpoint (OpenRouter, Groq, Together, Ollama, LM Studio, your own gateway…) — give it an id, a base URL, and a key. URL must be https (http only for localhost).
+            </p>
+
+            {customs.map((c) => (
+              <div key={c.id} className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/30 px-3 py-2.5 text-sm">
+                <span className="font-medium">{c.label || c.id}</span>
+                <span className="font-mono text-xs text-muted-foreground">{c.baseUrl}</span>
+                <Badge className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700">
+                  <CheckCircle2 className="size-3" /> {c.model}
+                </Badge>
+                <span className="ml-auto flex gap-1.5">
+                  <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={() => void loadModels(c.id)} disabled={fetching === c.id}>
+                    {fetching === c.id ? <Loader2 className="size-3.5 animate-spin" /> : null} Fetch models
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" className="rounded-full text-destructive border-destructive/40 hover:bg-destructive/10" onClick={() => void remove(c.id)} disabled={saving === c.id}>
+                    <Trash2 className="size-3.5" /> Remove
+                  </Button>
+                </span>
+              </div>
+            ))}
+
+            {drafts.map((d, i) => (
+              <div key={i} className="flex flex-col gap-3 rounded-xl border border-dashed p-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={`custom-id-${i}`}>Provider ID</Label>
+                    <Input id={`custom-id-${i}`} value={d.id} onChange={(e) => updateDraft(i, { id: e.target.value })} placeholder="openrouter" className="font-mono text-xs" />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={`custom-label-${i}`}>Label</Label>
+                    <Input id={`custom-label-${i}`} value={d.label} onChange={(e) => updateDraft(i, { label: e.target.value })} placeholder="OpenRouter" />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor={`custom-url-${i}`}>Base URL</Label>
+                  <Input id={`custom-url-${i}`} value={d.baseUrl} onChange={(e) => updateDraft(i, { baseUrl: e.target.value })} placeholder="https://openrouter.ai/api/v1" className="font-mono text-xs" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={`custom-kind-${i}`}>API dialect</Label>
+                    <select
+                      id={`custom-kind-${i}`}
+                      value={d.kind}
+                      onChange={(e) => updateDraft(i, { kind: e.target.value as CustomProviderDraft["kind"] })}
+                      className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                    >
+                      <option value="openai-compatible">OpenAI-compatible (Chat Completions)</option>
+                      <option value="anthropic">Anthropic-compatible (Messages)</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={`custom-model-${i}`}>Default model</Label>
+                    <Input id={`custom-model-${i}`} value={d.model} onChange={(e) => updateDraft(i, { model: e.target.value })} placeholder="openai/gpt-4o-mini" className="font-mono text-xs" />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor={`custom-key-${i}`}>API key</Label>
+                  <Input id={`custom-key-${i}`} type="password" autoComplete="off" spellCheck={false} value={d.apiKey} onChange={(e) => updateDraft(i, { apiKey: e.target.value })} className="font-mono text-xs" />
+                </div>
+                <Button type="button" variant="ghost" size="sm" className="w-fit text-destructive hover:text-destructive" onClick={() => setDrafts((prev) => prev.filter((_, j) => j !== i))}>
+                  <Trash2 className="size-3.5" /> Discard draft
+                </Button>
+              </div>
+            ))}
+
+            {drafts.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" className="rounded-full" onClick={() => void saveCustoms(true)} disabled={saving === "customs"}>
+                  {saving === "customs" ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+                  Save custom &amp; verify
+                </Button>
+                <Button size="sm" variant="outline" className="rounded-full" onClick={() => void saveCustoms(false)} disabled={saving === "customs"}>
+                  Save without verifying
+                </Button>
+              </div>
+            )}
+            {customs.length === 0 && drafts.length === 0 && (
+              <p className="text-xs text-muted-foreground">No custom providers yet — pick a preset above or add your own URL.</p>
+            )}
+          </div>
+          </>
         )}
       </CardContent>
     </Card>
   );
 }
+
 
 export function Settings() {
   const router = useRouter();

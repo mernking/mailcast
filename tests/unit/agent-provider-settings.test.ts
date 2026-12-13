@@ -44,8 +44,8 @@ function fakeFetch(responder: (url: string, init: { headers: Record<string, stri
 test("resolveStoredProviderConfig prefers stored settings, falls back to env", async () => {
   const { db, store } = fakeSettingDb();
   const envCfg = await resolveStoredProviderConfig(db, { OPENAI_API_KEY: "env-openai", ANTHROPIC_API_KEY: "env-anthropic" });
-  assert.equal(envCfg.openai?.apiKey, "env-openai");
-  assert.equal(envCfg.anthropic?.apiKey, "env-anthropic");
+  assert.equal(envCfg.builtins.openai?.apiKey, "env-openai");
+  assert.equal(envCfg.builtins.anthropic?.apiKey, "env-anthropic");
 
   const { saveProviderSettings } = await import("../../src/lib/agent/provider-settings.ts");
   await saveProviderSettings(db, {
@@ -55,9 +55,9 @@ test("resolveStoredProviderConfig prefers stored settings, falls back to env", a
   // Stored keys are encrypted at rest (never the raw key).
   for (const v of store.values()) assert.ok(!v.includes("stored-openai") && !v.includes("stored-anthropic"));
   const storedCfg = await resolveStoredProviderConfig(db, { OPENAI_API_KEY: "env-openai" });
-  assert.equal(storedCfg.openai?.apiKey, "stored-openai");
-  assert.equal(storedCfg.openai?.model, "gpt-custom");
-  assert.equal(storedCfg.anthropic?.apiKey, "stored-anthropic");
+  assert.equal(storedCfg.builtins.openai?.apiKey, "stored-openai");
+  assert.equal(storedCfg.builtins.openai?.model, "gpt-custom");
+  assert.equal(storedCfg.builtins.anthropic?.apiKey, "stored-anthropic");
 });
 
 test("provider settings status never exposes keys", async () => {
@@ -75,7 +75,10 @@ test("listProviderModels fetches OpenAI models with the stored key", async () =>
   const { fetchFn, calls } = fakeFetch(() => ({
     body: { data: [{ id: "gpt-4o-mini" }, { id: "gpt-4o" }, { id: "text-embedding-3-small" }, { id: "o3-mini" }] },
   }));
-  const models = await listProviderModels("openai", { apiKey: "sk-test", model: "gpt-4o-mini" }, fetchFn);
+  const models = await listProviderModels(
+    { id: "openai", label: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "sk-test", model: "gpt-4o-mini" },
+    fetchFn
+  );
   assert.equal(calls[0].url, "https://api.openai.com/v1/models");
   assert.equal(calls[0].headers.Authorization, "Bearer sk-test");
   assert.ok(models.some((m) => m.id === "gpt-4o"));
@@ -93,7 +96,10 @@ test("listProviderModels fetches Anthropic models with x-api-key", async () => {
       ],
     },
   }));
-  const models = await listProviderModels("anthropic", { apiKey: "sk-ant", model: "claude-sonnet-4-5" }, fetchFn);
+  const models = await listProviderModels(
+    { id: "anthropic", label: "Anthropic", kind: "anthropic", baseUrl: "https://api.anthropic.com/v1", apiKey: "sk-ant", model: "claude-sonnet-4-5" },
+    fetchFn
+  );
   assert.equal(calls[0].headers["x-api-key"], "sk-ant");
   assert.equal(models.find((m) => m.id === "claude-sonnet-4-5")?.label, "Claude Sonnet 4.5");
 });
@@ -101,16 +107,16 @@ test("listProviderModels fetches Anthropic models with x-api-key", async () => {
 test("listProviderModels surfaces provider errors", async () => {
   const { fetchFn } = fakeFetch(() => ({ status: 401, body: { error: { message: "bad key" } } }));
   await assert.rejects(
-    () => listProviderModels("openai", { apiKey: "bad", model: "m" }, fetchFn),
+    () => listProviderModels({ id: "openai", label: "OpenAI", kind: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "bad", model: "m" }, fetchFn),
     /401|bad key/i
   );
 });
 
 test("filterModels searches id and label case-insensitively", () => {
   const models = [
-    { id: "gpt-4o", label: "gpt-4o", provider: "openai" as const },
-    { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", provider: "anthropic" as const },
-    { id: "gpt-4o-mini", label: "gpt-4o-mini", provider: "openai" as const },
+    { id: "gpt-4o", label: "gpt-4o", provider: "openai" },
+    { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", provider: "anthropic" },
+    { id: "gpt-4o-mini", label: "gpt-4o-mini", provider: "openai" },
   ];
   assert.deepEqual(filterModels(models, "SONNET").map((m) => m.id), ["claude-sonnet-4-5"]);
   assert.deepEqual(filterModels(models, "gpt-4o").map((m) => m.id).sort(), ["gpt-4o", "gpt-4o-mini"]);

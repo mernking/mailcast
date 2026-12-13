@@ -17,20 +17,30 @@ import { cn } from "@/lib/utils";
 export interface PickerModel {
   id: string;
   label: string;
-  provider: "openai" | "anthropic";
+  provider: string;
+  providerLabel?: string;
 }
 
 interface ModelsResponse {
   models: PickerModel[];
-  configured: { openai: boolean; anthropic: boolean };
+  configured: Record<string, boolean>;
+  providers?: Array<{ id: string; label: string }>;
   errors?: Record<string, string>;
+}
+
+export function providerDisplayName(m: PickerModel): string {
+  return m.providerLabel?.trim() || m.provider;
 }
 
 export function filterPickerModels(models: PickerModel[], query: string): PickerModel[] {
   const q = query.trim().toLowerCase();
   if (!q) return models;
   return models.filter(
-    (m) => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q) || m.provider.toLowerCase().includes(q)
+    (m) =>
+      m.id.toLowerCase().includes(q) ||
+      m.label.toLowerCase().includes(q) ||
+      m.provider.toLowerCase().includes(q) ||
+      (m.providerLabel ?? "").toLowerCase().includes(q)
   );
 }
 
@@ -53,7 +63,7 @@ export function ModelPicker({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [models, setModels] = useState<PickerModel[]>([]);
-  const [configured, setConfigured] = useState<{ openai: boolean; anthropic: boolean } | null>(null);
+  const [configured, setConfigured] = useState<Record<string, boolean> | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -61,7 +71,7 @@ export function ModelPicker({
     try {
       const res = await apiFetch<ModelsResponse>("/api/settings/ai/models");
       setModels(res.models ?? []);
-      setConfigured(res.configured ?? { openai: false, anthropic: false });
+      setConfigured(res.configured ?? {});
       if (res.errors && Object.keys(res.errors).length) {
         setError(Object.entries(res.errors).map(([k, v]) => `${k}: ${v}`).join(" · "));
       }
@@ -89,7 +99,7 @@ export function ModelPicker({
     return [...map.entries()];
   }, [filtered]);
 
-  const noProvider = configured && !configured.openai && !configured.anthropic;
+  const noProvider = configured && Object.keys(configured).length === 0;
 
   return (
     <>
@@ -103,7 +113,7 @@ export function ModelPicker({
         aria-label="Choose model"
       >
         <span className="truncate">
-          {value ? `${value.provider === "openai" ? "OpenAI" : "Anthropic"} · ${value.label || value.id}` : "Choose model"}
+          {value ? `${providerDisplayName(value)} · ${value.label || value.id}` : "Choose model"}
         </span>
         <ChevronDown className="size-3.5 shrink-0 opacity-60" />
       </Button>
@@ -134,7 +144,7 @@ export function ModelPicker({
               </div>
             ) : noProvider ? (
               <p className="py-6 text-center text-sm text-muted-foreground">
-                No AI provider configured yet. Add an OpenAI or Anthropic key in{" "}
+                No AI provider configured yet. Add a provider key (or a custom provider URL) in{" "}
                 <span className="font-medium text-foreground">Dashboard → Settings → AI providers</span>.
               </p>
             ) : filtered.length === 0 ? (
@@ -146,7 +156,7 @@ export function ModelPicker({
                 {grouped.map(([provider, list]) => (
                   <div key={provider}>
                     <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      {provider === "openai" ? "OpenAI" : "Anthropic"}
+                      {list[0] ? providerDisplayName(list[0]) : provider}
                     </p>
                     <div className="flex flex-col">
                       {list.map((m) => {

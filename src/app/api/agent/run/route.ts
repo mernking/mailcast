@@ -4,7 +4,7 @@ import { initAgentTools } from "@/lib/agent/index";
 import { listTools, getTool } from "@/lib/agent/registry";
 import { runAgentLoop } from "@/lib/agent/runner";
 import { createProvider } from "@/lib/agent/providers";
-import { resolveStoredProviderConfig } from "@/lib/agent/provider-settings";
+import { resolveStoredProviderConfig, allProviders } from "@/lib/agent/provider-settings";
 import { verifyApiToken, canCallTool } from "@/lib/agent/api-tokens";
 import { getSessionUserFromToken } from "@/lib/auth";
 
@@ -53,16 +53,22 @@ export async function POST(req: NextRequest) {
     if (!goal?.trim()) return NextResponse.json({ error: "goal is required" }, { status: 400 });
 
     const cfg = await resolveStoredProviderConfig(db as never);
-    const requested = providerName === "anthropic" || providerName === "openai" ? providerName : null;
-    const chosen = requested && cfg[requested] ? requested : cfg.openai ? "openai" : cfg.anthropic ? "anthropic" : null;
-    if (!chosen) {
+    const all = allProviders(cfg);
+    const requested = (providerName ?? "").trim().toLowerCase();
+    const chosenProvider =
+      all.find((p) => p.id === requested) ??
+      all.find((p) => p.id === cfg.activeProviderId) ??
+      all[0] ??
+      null;
+    if (!chosenProvider) {
       return NextResponse.json(
-        { error: "No AI provider configured. Add an OpenAI or Anthropic key in Dashboard \u2192 Settings \u2192 AI providers." },
+        { error: "No AI provider configured. Add a provider key in Dashboard \u2192 Settings \u2192 AI providers." },
         { status: 412 }
       );
     }
-    const model = (modelOverride ?? "").trim() || cfg[chosen]!.model;
-    const provider = createProvider(chosen, { apiKey: cfg[chosen]!.apiKey, model });
+    const chosen = chosenProvider.id;
+    const model = (modelOverride ?? "").trim() || chosenProvider.model;
+    const provider = createProvider({ ...chosenProvider, model });
 
     const allowedTools = listTools()
       .filter((t) => canCallTool(auth.scopes as never, t.risk))
