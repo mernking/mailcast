@@ -14,6 +14,7 @@ import { createStoreTools, setAgentMailSenders } from "./tools-store.ts";
 import { createWorkflowTools } from "./tools-workflow.ts";
 import { enrollContact, processDueEnrollments, runCronWorkflow } from "../automation.ts";
 import { createAudienceTools } from "./tools-audience.ts";
+import { createPreviewTools, createProductionPreviewDeps } from "./tools-preview.ts";
 import { createProductionAudienceDeps } from "./prod-deps.ts";
 
 // Pure builder tools (read risk, no db).
@@ -29,6 +30,7 @@ export function initAgentTools(): void {
   createStoreTools(db as never);
   createWorkflowTools(db as never, { enrollContact, processDueEnrollments, runCronWorkflow });
   createAudienceTools(db as never, createProductionAudienceDeps({ enrollContact: enrollContact as never, processDueEnrollments }) as never);
+  createPreviewTools(createProductionPreviewDeps());
 }
 
 export { listTools, getTool, callTool, ConfirmationRequiredError, ToolValidationError } from "./registry.ts";
