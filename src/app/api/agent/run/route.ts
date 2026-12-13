@@ -5,6 +5,13 @@ import { listTools, getTool } from "@/lib/agent/registry";
 import { runAgentLoop } from "@/lib/agent/runner";
 import { createProvider } from "@/lib/agent/providers";
 import { resolveStoredProviderConfig, allProviders } from "@/lib/agent/provider-settings";
+import {
+  appendToConversation,
+  buildConversationMessages,
+  getConversation,
+  newConversationId,
+} from "@/lib/agent/chat-history";
+import { linksForRun } from "@/lib/agent/result-links";
 import { verifyApiToken, canCallTool } from "@/lib/agent/api-tokens";
 import { getSessionUserFromToken } from "@/lib/auth";
 
@@ -31,9 +38,12 @@ async function authorize(req: NextRequest) {
 
 /**
  * POST /api/agent/run — drive the provider loop server-side.
- * Body: { goal, provider?, model?, confirmed? } — model (from the model
- * picker) wins and implies its provider; otherwise Settings-stored
- * provider config (env fallback).
+ * Body: { goal, provider?, model?, confirmed?, conversationId? } — model
+ * (from the model picker) wins and implies its provider; otherwise
+ * Settings-stored provider config (env fallback). Passing a
+ * conversationId resumes that chat (history replayed + appended);
+ * omitting it starts a new conversation. The response includes
+ * conversationId and links[] (dashboard deep-links for created items).
  * Confirmation: write/send tools run only when confirmed is true
  * (CLI --yes / in-UI approve). Token scopes additionally gate tool risk.
  */
@@ -47,8 +57,8 @@ export async function POST(req: NextRequest) {
     try { body = await req.json(); } catch {
       return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
     }
-    const { goal, provider: providerName, model: modelOverride, confirmed } = (body ?? {}) as {
-      goal?: string; provider?: string; model?: string; confirmed?: boolean;
+    const { goal, provider: providerName, model: modelOverride, confirmed, conversationId: requestedConversationId } = (body ?? {}) as {
+      goal?: string; provider?: string; model?: string; confirmed?: boolean; conversationId?: string;
     };
     if (!goal?.trim()) return NextResponse.json({ error: "goal is required" }, { status: 400 });
 
@@ -75,13 +85,36 @@ export async function POST(req: NextRequest) {
       .map((t) => t.name);
     void getTool;
 
+    const prior = requestedConversationId
+      ? await getConversation(db as never, requestedConversationId).catch(() => null)
+      : null;
+    const history = prior ? buildConversationMessages(prior.messages) : [];
+    const conversationId = requestedConversationId?.trim() || newConversationId();
+
     const result = await runAgentLoop({
       provider,
       goal: goal.trim(),
+      history,
       allowedTools,
       confirm: async () => confirmed === true || req.headers.get("x-mailcast-confirm") === "1",
     });
-    return NextResponse.json({ ok: true, provider: chosen, model, ...result });
+
+    const links = linksForRun(result.toolCalls);
+    // Persist the turn (best-effort: chat still works if storage hiccups).
+    appendToConversation(db as never, conversationId, [
+      { role: "user", text: goal.trim(), ts: Date.now() },
+      {
+        role: "assistant",
+        text: result.text,
+        toolCalls: result.toolCalls,
+        links,
+        provider: chosen,
+        model,
+        ts: Date.now(),
+      },
+    ]).catch(() => {});
+
+    return NextResponse.json({ ok: true, provider: chosen, model, conversationId, links, ...result });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Agent run failed";
     return NextResponse.json({ error: message }, { status: 500 });

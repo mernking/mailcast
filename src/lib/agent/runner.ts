@@ -56,9 +56,14 @@ export async function runAgentLoop(input: {
   confirm?: (call: ToolCallRequest) => Promise<boolean>;
   onEvent?: (event: AgentEvent) => void;
   allowedTools?: string[];
+  /** Prior turns (ChatGPT-style history) replayed before the new goal. */
+  history?: Array<{ role: string; content: unknown }>;
 }): Promise<AgentRunResult> {
   const maxSteps = input.maxSteps ?? 20;
-  const messages: unknown[] = [{ role: "user", content: input.goal }];
+  const messages: unknown[] = [
+    ...(input.history ?? []),
+    { role: "user", content: input.goal },
+  ];
   const records: ToolCallRecord[] = [];
 
   for (let step = 1; step <= maxSteps; step++) {

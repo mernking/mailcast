@@ -7,6 +7,7 @@
  * of throwing, so agents can always work from the HTML + text summary.
  */
 import { renderEmailHtml } from "../email-template.ts";
+import { loadOptionalModule } from "./optional-module.ts";
 import {
   buildFormHtmlSnippet,
   type EmbeddableForm,
@@ -103,9 +104,9 @@ export async function screenshotHtml(
   const errors: string[] = [];
   // Playwright first.
   try {
-    const pw = await import(/* @vite-ignore */ "playwright" as string).catch(() => null);
-    if (pw) {
-      const browser = await pw.chromium.launch();
+    const pw = (await loadOptionalModule("playwright")) as { chromium?: { launch: () => Promise<{ newPage: (o: unknown) => Promise<{ setContent: (h: string, o: unknown) => Promise<void>; screenshot: (o: unknown) => Promise<Uint8Array> }>; close: () => Promise<void> }> } } | null;
+    if (pw?.chromium) {
+      const browser = await pw.chromium!.launch();
       try {
         const page = await browser.newPage({ viewport: { width: opts.width, height: opts.height ?? 900 } });
         await page.setContent(html, { waitUntil: "networkidle" });
@@ -121,7 +122,7 @@ export async function screenshotHtml(
   }
   // Puppeteer fallback.
   try {
-    const puppeteer = await import(/* @vite-ignore */ "puppeteer" as string).catch(() => null);
+    const puppeteer = (await loadOptionalModule("puppeteer")) as { launch: (o: unknown) => Promise<{ newPage: () => Promise<{ setViewport: (v: unknown) => Promise<void>; setContent: (h: string, o: unknown) => Promise<void>; screenshot: (o: unknown) => Promise<Uint8Array> }>; close: () => Promise<void> }> } | null;
     if (puppeteer) {
       const browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox"] });
       try {
@@ -142,14 +143,7 @@ export async function screenshotHtml(
 }
 
 export async function isScreenshotBrowserAvailable(): Promise<boolean> {
-  try {
-    await import(/* @vite-ignore */ "playwright" as string);
-    return true;
-  } catch { /* fall through */ }
-  try {
-    await import(/* @vite-ignore */ "puppeteer" as string);
-    return true;
-  } catch {
-    return false;
-  }
+  if (await loadOptionalModule("playwright")) return true;
+  if (await loadOptionalModule("puppeteer")) return true;
+  return false;
 }
