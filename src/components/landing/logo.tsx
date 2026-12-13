@@ -1,4 +1,3 @@
-import { Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -8,9 +7,13 @@ import { cn } from "@/lib/utils";
 export function Logo({ className }: { className?: string }) {
   return (
     <span className={cn("inline-flex items-center gap-2 select-none", className)}>
-      <span className="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground">
-        <Send className="size-4" strokeWidth={2.25} />
-      </span>
+      <img
+        src="/icons/icon-64.png"
+        alt=""
+        width={28}
+        height={28}
+        className="size-7 rounded-lg object-cover"
+      />
       <span className="font-serif text-xl font-semibold tracking-tight text-foreground">
         MailCast
       </span>
