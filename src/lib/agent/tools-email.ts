@@ -307,7 +307,7 @@ registerTool({
       contentType: input.contentType === "html" ? "html" : "markdown",
       preheader: input.preheader,
       unsubscribeEmail: input.fromEmail ?? "unsubscribe@example.com",
-      fontFamily: input.fontFamily as Parameters<typeof renderEmailHtml>[1]["fontFamily"],
+      fontFamily: input.fontFamily as never,
     }),
   }),
 });

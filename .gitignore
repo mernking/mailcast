@@ -46,7 +46,9 @@ local-*
 *.log
 dev.log
 dev.out.log
-test
+test/
+!src/app/api/**/test/
+!src/app/api/**/test/**
 prompt
 
 server.log
