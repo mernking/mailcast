@@ -28,6 +28,9 @@ export async function POST(
 ) {
   const { id } = await params;
   const baseUrl = getPublicBaseUrl(req.headers);
+  // Scheduled campaigns send at their time via the scheduler tick; a manual
+  // send before the scheduled time needs the explicit ?force=1 override.
+  const runScheduledSend = req.headers.get("x-mailcast-scheduler") === "1";
 
   let campaign;
   try {
@@ -45,6 +48,16 @@ export async function POST(
   }
   if (!campaign.sender) {
     return NextResponse.json({ error: "Sender is missing." }, { status: 400 });
+  }
+  if (
+    campaign.status === "scheduled" &&
+    !runScheduledSend &&
+    req.nextUrl.searchParams.get("force") !== "1"
+  ) {
+    return NextResponse.json(
+      { error: "Campaign is scheduled for later. Pass ?force=1 to send now." },
+      { status: 409 }
+    );
   }
   if (campaign.status === "sending") {
     return NextResponse.json(
@@ -112,6 +125,7 @@ export async function POST(
       where: { id },
       data: {
         status: "sending",
+        scheduledAt: null,
         totalRecip,
         ...(publishToBlog
           ? {

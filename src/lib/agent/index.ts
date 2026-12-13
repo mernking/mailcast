@@ -11,6 +11,8 @@
 import { db } from "../db.ts";
 import { sendCampaignEmail, sendTestEmail } from "../gmail.ts";
 import { createStoreTools, setAgentMailSenders } from "./tools-store.ts";
+import { createWorkflowTools } from "./tools-workflow.ts";
+import { enrollContact, processDueEnrollments, runCronWorkflow } from "../automation.ts";
 
 // Pure builder tools (read risk, no db).
 import "./tools-email.ts";
@@ -23,6 +25,7 @@ export function initAgentTools(): void {
   initialized = true;
   setAgentMailSenders({ sendCampaignEmail, sendTestEmail });
   createStoreTools(db as never);
+  createWorkflowTools(db as never, { enrollContact, processDueEnrollments, runCronWorkflow });
 }
 
 export { listTools, getTool, callTool, ConfirmationRequiredError, ToolValidationError } from "./registry.ts";

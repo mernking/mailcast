@@ -121,6 +121,7 @@ function defineTables(dialect: Dialect) {
     fontFamily: text("fontFamily", { notNull: true, default: "helvetica" }),
     published: integer("published", { notNull: true, default: 0, boolean: true }),
     publishedAt: date("publishedAt"), slug: text("slug").unique(), blogExcerpt: text("blogExcerpt"),
+    scheduledAt: date("scheduledAt"),
     createdAt: date("createdAt", { notNull: true, defaultNow: true }),
     updatedAt: date("updatedAt", { notNull: true, defaultNow: true }), sentAt: date("sentAt"),
   }, (t: any) => ({ statusIdx: index("Campaign_status_idx").on(t.status) }));

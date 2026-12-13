@@ -24,6 +24,7 @@ export async function GET() {
       openedCount: c.openedCount,
       fontFamily: c.fontFamily,
       published: c.published,
+      scheduledAt: c.scheduledAt ?? null,
       slug: c.slug,
       createdAt: c.createdAt,
       sentAt: c.sentAt,
@@ -59,6 +60,7 @@ export async function POST(req: NextRequest) {
       fontFamily,
       published,
       blogExcerpt,
+      scheduledAt,
     } = (body ?? {}) as {
       title?: string;
       subject?: string;
@@ -72,6 +74,7 @@ export async function POST(req: NextRequest) {
       fontFamily?: string;
       published?: boolean;
       blogExcerpt?: string | null;
+      scheduledAt?: string | null;
     };
 
     if (!title || title.trim().length === 0) {
@@ -105,6 +108,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    let scheduledDate: Date | null = null;
+    if (typeof scheduledAt === "string" && scheduledAt.trim()) {
+      const parsed = new Date(scheduledAt);
+      if (Number.isNaN(parsed.getTime())) {
+        return NextResponse.json({ error: `Invalid schedule date: ${JSON.stringify(scheduledAt)}` }, { status: 400 });
+      }
+      scheduledDate = parsed;
+    }
+
     const campaign = await db.campaign.create({
       data: {
         title: title.trim(),
@@ -124,7 +136,8 @@ export async function POST(req: NextRequest) {
         blogExcerpt: wantPublished && typeof blogExcerpt === "string" && blogExcerpt.trim()
           ? blogExcerpt.trim()
           : null,
-        status: "draft",
+        status: scheduledDate ? "scheduled" : "draft",
+        scheduledAt: scheduledDate,
       },
       include: {
         sender: { select: { email: true, fromName: true } },
@@ -151,6 +164,7 @@ export async function POST(req: NextRequest) {
         fontFamily: campaign.fontFamily,
         published: campaign.published,
         publishedAt: campaign.publishedAt,
+        scheduledAt: campaign.scheduledAt ?? null,
         slug: campaign.slug,
         blogExcerpt: campaign.blogExcerpt,
         createdAt: campaign.createdAt,

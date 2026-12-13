@@ -63,6 +63,24 @@ const senderSmtpColumns = [
   ["smtpUseAuth", "INTEGER"],
 ];
 
+async function ensureCampaignScheduleColumn() {
+  if (databaseUrl.startsWith("file:") || databaseUrl.startsWith("libsql:")) {
+    const client = createClient({ url: databaseUrl });
+    try {
+      const result = await client.execute("PRAGMA table_info(Campaign)");
+      const present = new Set(result.rows.map((row) => String(row.name)));
+      if (!present.has("scheduledAt")) {
+        await client.execute('ALTER TABLE "Campaign" ADD COLUMN "scheduledAt" TEXT');
+      }
+    } finally { client.close(); }
+  } else {
+    const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 10_000 });
+    try {
+      await pool.query('ALTER TABLE "Campaign" ADD COLUMN IF NOT EXISTS "scheduledAt" TIMESTAMPTZ');
+    } finally { await pool.end(); }
+  }
+}
+
 async function ensureSenderSmtpColumns() {
   if (databaseUrl.startsWith("file:") || databaseUrl.startsWith("libsql:")) {
     const client = createClient({ url: databaseUrl });
@@ -92,6 +110,7 @@ async function ensureSenderSmtpColumns() {
 
 if (requiredTables.every((name) => existingTables.has(name))) {
   await ensureSenderSmtpColumns();
+  await ensureCampaignScheduleColumn();
   console.log("MailCast database schema is ready.");
   process.exit(0);
 }

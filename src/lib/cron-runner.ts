@@ -1,5 +1,7 @@
 import { tickAutomations } from "./automation";
 import { getBotToken, pollTelegramUpdates } from "./telegram";
+import { db } from "./db";
+import { runDueScheduledCampaigns } from "./agent/scheduled-runner";
 
 const globalState = globalThis as unknown as {
   __mailcastCronTimer?: ReturnType<typeof setInterval>;
@@ -19,6 +21,9 @@ export function ensureCronSchedulerStarted(): void {
     globalState.__mailcastCronBusy = true;
     try {
       await tickAutomations(new Date());
+      await runDueScheduledCampaigns(db as never, new Date()).catch(() => {
+        // Scheduled-campaign failures are retried next tick; keep ticker alive.
+      });
     } catch {
       // Errors are surfaced per-run; keep ticker alive
     } finally {
