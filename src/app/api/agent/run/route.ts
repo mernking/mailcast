@@ -3,7 +3,8 @@ import { db } from "@/lib/db";
 import { initAgentTools } from "@/lib/agent/index";
 import { listTools, getTool } from "@/lib/agent/registry";
 import { runAgentLoop } from "@/lib/agent/runner";
-import { createProvider, resolveProviderConfig } from "@/lib/agent/providers";
+import { createProvider } from "@/lib/agent/providers";
+import { resolveStoredProviderConfig } from "@/lib/agent/provider-settings";
 import { verifyApiToken, canCallTool } from "@/lib/agent/api-tokens";
 import { getSessionUserFromToken } from "@/lib/auth";
 
@@ -30,7 +31,9 @@ async function authorize(req: NextRequest) {
 
 /**
  * POST /api/agent/run — drive the provider loop server-side.
- * Body: { goal: string, provider?: "openai"|"anthropic", confirmed?: boolean }
+ * Body: { goal, provider?, model?, confirmed? } — model (from the model
+ * picker) wins and implies its provider; otherwise Settings-stored
+ * provider config (env fallback).
  * Confirmation: write/send tools run only when confirmed is true
  * (CLI --yes / in-UI approve). Token scopes additionally gate tool risk.
  */
@@ -44,21 +47,22 @@ export async function POST(req: NextRequest) {
     try { body = await req.json(); } catch {
       return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
     }
-    const { goal, provider: providerName, confirmed } = (body ?? {}) as {
-      goal?: string; provider?: string; confirmed?: boolean;
+    const { goal, provider: providerName, model: modelOverride, confirmed } = (body ?? {}) as {
+      goal?: string; provider?: string; model?: string; confirmed?: boolean;
     };
     if (!goal?.trim()) return NextResponse.json({ error: "goal is required" }, { status: 400 });
 
-    const cfg = resolveProviderConfig();
+    const cfg = await resolveStoredProviderConfig(db as never);
     const requested = providerName === "anthropic" || providerName === "openai" ? providerName : null;
     const chosen = requested && cfg[requested] ? requested : cfg.openai ? "openai" : cfg.anthropic ? "anthropic" : null;
     if (!chosen) {
       return NextResponse.json(
-        { error: "No AI provider key configured. Set OPENAI_API_KEY or ANTHROPIC_API_KEY (mailcast config)." },
+        { error: "No AI provider configured. Add an OpenAI or Anthropic key in Dashboard \u2192 Settings \u2192 AI providers." },
         { status: 412 }
       );
     }
-    const provider = createProvider(chosen, cfg[chosen]!);
+    const model = (modelOverride ?? "").trim() || cfg[chosen]!.model;
+    const provider = createProvider(chosen, { apiKey: cfg[chosen]!.apiKey, model });
 
     const allowedTools = listTools()
       .filter((t) => canCallTool(auth.scopes as never, t.risk))
@@ -71,7 +75,7 @@ export async function POST(req: NextRequest) {
       allowedTools,
       confirm: async () => confirmed === true || req.headers.get("x-mailcast-confirm") === "1",
     });
-    return NextResponse.json({ ok: true, provider: chosen, ...result });
+    return NextResponse.json({ ok: true, provider: chosen, model, ...result });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Agent run failed";
     return NextResponse.json({ error: message }, { status: 500 });

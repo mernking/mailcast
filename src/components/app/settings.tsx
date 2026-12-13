@@ -15,6 +15,7 @@ import {
   Send,
   Eye,
   EyeOff,
+  Bot,
   ExternalLink,
   CheckCircle2,
   Info,
@@ -373,6 +374,205 @@ function TelegramCard() {
   );
 }
 
+interface AiProviderStatus {
+  configured: boolean;
+  source: "settings" | "env" | null;
+  model: string | null;
+}
+
+interface AiSettingsStatus {
+  openai: AiProviderStatus;
+  anthropic: AiProviderStatus;
+}
+
+interface AiModelOption {
+  id: string;
+  label: string;
+  provider: "openai" | "anthropic";
+}
+
+const AI_PROVIDERS: Array<{ name: "openai" | "anthropic"; label: string; placeholder: string; helpUrl: string }> = [
+  { name: "openai", label: "OpenAI", placeholder: "sk-…", helpUrl: "https://platform.openai.com/api-keys" },
+  { name: "anthropic", label: "Anthropic", placeholder: "sk-ant-…", helpUrl: "https://console.anthropic.com/settings/keys" },
+];
+
+/** AI provider keys card. Keys live in Settings (encrypted at rest);
+ *  the agent panel only picks a model, never manages keys. */
+function AiProvidersCard() {
+  const { data: status, loading, refetch } = useFetch<AiSettingsStatus>("/api/settings/ai");
+  const [keys, setKeys] = useState<Record<string, string>>({ openai: "", anthropic: "" });
+  const [models, setModels] = useState<Record<string, string>>({ openai: "", anthropic: "" });
+  const [available, setAvailable] = useState<AiModelOption[]>([]);
+  const [showKey, setShowKey] = useState(false);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [fetching, setFetching] = useState<string | null>(null);
+
+  const loadModels = async (providerName: string) => {
+    setFetching(providerName);
+    try {
+      const res = await apiFetch<{ models: AiModelOption[] }>(`/api/settings/ai/models?provider=${providerName}`);
+      setAvailable(res.models ?? []);
+      toast.success(`Loaded ${(res.models ?? []).length} ${providerName} models`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load models");
+    } finally {
+      setFetching(null);
+    }
+  };
+
+  const save = async (providerName: "openai" | "anthropic", verify: boolean) => {
+    const key = keys[providerName]?.trim();
+    const model = models[providerName]?.trim();
+    if (!key) return toast.error(`Paste the ${providerName} API key first`);
+    if (!model) return toast.error("Pick or type a model (fetch the list, then choose)");
+    setSaving(providerName);
+    try {
+      await apiFetch("/api/settings/ai", {
+        method: "PUT",
+        body: JSON.stringify({ [providerName]: { apiKey: key, model }, verify }),
+      });
+      toast.success(`${providerName === "openai" ? "OpenAI" : "Anthropic"} saved${verify ? " and verified" : ""}`);
+      setKeys((prev) => ({ ...prev, [providerName]: "" }));
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save provider");
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const remove = async (providerName: "openai" | "anthropic") => {
+    setSaving(providerName);
+    try {
+      await apiFetch(`/api/settings/ai?provider=${providerName}`, { method: "DELETE" });
+      toast.success("Provider removed");
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove provider");
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Bot className="size-4" /> AI providers
+        </CardTitle>
+        <CardDescription>
+          Keys for the agent (OpenAI / Anthropic). Stored encrypted on this server only — the agent panel picks a model, it never handles keys.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-6">
+        {loading ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" /> Checking AI configuration…
+          </div>
+        ) : (
+          AI_PROVIDERS.map((p) => {
+            const st = status?.[p.name];
+            const modelOptions = available.filter((m) => m.provider === p.name);
+            return (
+              <div key={p.name} className="flex flex-col gap-3 rounded-xl border p-4">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-sm font-medium">{p.label}</span>
+                  {st?.configured ? (
+                    <Badge className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700">
+                      <CheckCircle2 className="size-3" /> Connected · {st.model} ({st.source})
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline">Not configured</Badge>
+                  )}
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor={`ai-key-${p.name}`}>API key</Label>
+                  <div className="relative">
+                    <Input
+                      id={`ai-key-${p.name}`}
+                      type={showKey ? "text" : "password"}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={st?.configured ? "•••••••••• (saved — paste a new key to replace)" : p.placeholder}
+                      value={keys[p.name] ?? ""}
+                      onChange={(e) => setKeys((prev) => ({ ...prev, [p.name]: e.target.value }))}
+                      className="pr-10 font-mono text-xs"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="absolute right-0 top-0 h-9 w-9"
+                      onClick={() => setShowKey((s) => !s)}
+                      aria-label={showKey ? "Hide key" : "Show key"}
+                      tabIndex={-1}
+                    >
+                      {showKey ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                    </Button>
+                  </div>
+                  <a href={p.helpUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:underline w-fit">
+                    Get a key <ExternalLink className="size-3" />
+                  </a>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor={`ai-model-${p.name}`}>Default model</Label>
+                  <div className="flex gap-2">
+                    {modelOptions.length > 0 ? (
+                      <select
+                        id={`ai-model-${p.name}`}
+                        value={models[p.name] ?? ""}
+                        onChange={(e) => setModels((prev) => ({ ...prev, [p.name]: e.target.value }))}
+                        className="h-9 flex-1 rounded-md border border-input bg-background px-2 text-sm"
+                      >
+                        <option value="">Choose a model…</option>
+                        {modelOptions.map((m) => (
+                          <option key={m.id} value={m.id}>{m.label || m.id}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Input
+                        id={`ai-model-${p.name}`}
+                        placeholder={st?.model ?? "gpt-4o-mini / claude-sonnet-4-5"}
+                        value={models[p.name] ?? ""}
+                        onChange={(e) => setModels((prev) => ({ ...prev, [p.name]: e.target.value }))}
+                        className="flex-1 font-mono text-xs"
+                      />
+                    )}
+                    <Button type="button" variant="outline" onClick={() => void loadModels(p.name)} disabled={fetching === p.name || saving === p.name}>
+                      {fetching === p.name ? <Loader2 className="size-4 animate-spin" /> : null} Fetch models
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">Fetch models after saving a key (or set OPENAI_API_KEY / ANTHROPIC_API_KEY in the environment).</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" className="rounded-full" onClick={() => void save(p.name, true)} disabled={saving === p.name || !(keys[p.name] ?? "").trim()}>
+                    {saving === p.name ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+                    Save &amp; verify
+                  </Button>
+                  <Button size="sm" variant="outline" className="rounded-full" onClick={() => void save(p.name, false)} disabled={saving === p.name || !(keys[p.name] ?? "").trim()}>
+                    Save without verifying
+                  </Button>
+                  {st?.configured && st.source === "settings" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="rounded-full text-destructive border-destructive/40 hover:bg-destructive/10"
+                      onClick={() => void remove(p.name)}
+                      disabled={saving === p.name}
+                    >
+                      <Trash2 className="size-4" /> Remove
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function Settings() {
   const router = useRouter();
   const { data: stats } = useFetch<Stats>("/api/stats");
@@ -416,6 +616,8 @@ export function Settings() {
         title="Settings"
         description="Account info, limits, and data controls."
       />
+
+      <AiProvidersCard />
 
       <TelegramCard />
 

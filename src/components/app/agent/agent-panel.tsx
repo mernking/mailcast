@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { ModelPicker, type PickerModel } from "./model-picker";
 
 interface AgentToolCall {
   id: string;
@@ -20,6 +21,7 @@ interface AgentToolCall {
 interface AgentRunResponse {
   ok: boolean;
   provider?: string;
+  model?: string;
   text?: string;
   toolCalls?: AgentToolCall[];
   steps?: number;
@@ -42,7 +44,7 @@ const SUGGESTIONS = [
 
 export function AgentPanel({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [goal, setGoal] = useState("");
-  const [provider, setProvider] = useState<"auto" | "openai" | "anthropic">("auto");
+  const [selectedModel, setSelectedModel] = useState<PickerModel | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [running, setRunning] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -66,7 +68,8 @@ export function AgentPanel({ open, onOpenChange }: { open: boolean; onOpenChange
         method: "POST",
         body: JSON.stringify({
           goal: trimmed,
-          provider: provider === "auto" ? undefined : provider,
+          provider: selectedModel?.provider,
+          model: selectedModel?.id,
           confirmed,
         }),
       });
@@ -89,7 +92,7 @@ export function AgentPanel({ open, onOpenChange }: { open: boolean; onOpenChange
       setMessages((prev) => [...prev, { id: nextId(), role: "system", text: message }]);
       if (/provider key|No AI provider/i.test(message)) {
         toast.error("No AI provider configured", {
-          description: "Add OPENAI_API_KEY or ANTHROPIC_API_KEY via mailcast config, then restart MailCast.",
+          description: "Add an OpenAI or Anthropic key in Dashboard → Settings → AI providers.",
         });
       } else {
         toast.error(message);
@@ -167,19 +170,7 @@ export function AgentPanel({ open, onOpenChange }: { open: boolean; onOpenChange
             ))}
           </div>
           <div className="flex items-center gap-2 text-xs">
-            <label className="flex items-center gap-1.5">
-              Provider
-              <select
-                value={provider}
-                onChange={(e) => setProvider(e.target.value as typeof provider)}
-                className="h-7 rounded-md border border-input bg-background px-1.5 text-xs"
-                aria-label="AI provider"
-              >
-                <option value="auto">Auto (configured key)</option>
-                <option value="openai">OpenAI</option>
-                <option value="anthropic">Anthropic</option>
-              </select>
-            </label>
+            <ModelPicker value={selectedModel} onChange={setSelectedModel} disabled={running} />
             <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-muted-foreground">
               <input
                 type="checkbox"

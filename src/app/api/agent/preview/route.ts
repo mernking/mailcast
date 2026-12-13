@@ -4,7 +4,6 @@ import { initAgentTools } from "@/lib/agent/index";
 import { callTool, getTool } from "@/lib/agent/registry";
 import { verifyApiToken, canCallTool } from "@/lib/agent/api-tokens";
 import { getSessionUserFromToken } from "@/lib/auth";
-import { renderEmailPreviewDocument, renderFormPreviewDocument } from "@/lib/agent/preview";
 
 export const dynamic = "force-dynamic";
 
@@ -90,4 +89,3 @@ export async function GET() {
   return NextResponse.json({ screenshotAvailable: available });
 }
 
-export { renderEmailPreviewDocument, renderFormPreviewDocument };
