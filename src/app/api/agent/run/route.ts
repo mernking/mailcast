@@ -8,6 +8,7 @@ import { resolveStoredProviderConfig, allProviders } from "@/lib/agent/provider-
 import {
   appendToConversation,
   buildConversationMessages,
+  generateConversationTitle,
   getConversation,
   newConversationId,
 } from "@/lib/agent/chat-history";
@@ -90,6 +91,9 @@ export async function POST(req: NextRequest) {
       : null;
     const history = prior ? buildConversationMessages(prior.messages) : [];
     const conversationId = requestedConversationId?.trim() || newConversationId();
+    const title = prior?.title && prior.title !== "New conversation"
+      ? prior.title
+      : generateConversationTitle(goal);
 
     const result = await runAgentLoop({
       provider,
@@ -106,15 +110,16 @@ export async function POST(req: NextRequest) {
       {
         role: "assistant",
         text: result.text,
+        ...(result.reasoning ? { reasoning: result.reasoning } : {}),
         toolCalls: result.toolCalls,
         links,
         provider: chosen,
         model,
         ts: Date.now(),
       },
-    ]).catch(() => {});
+    ], { title }).catch(() => {});
 
-    return NextResponse.json({ ok: true, provider: chosen, model, conversationId, links, ...result });
+    return NextResponse.json({ ok: true, provider: chosen, model, conversationId, title, links, ...result });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Agent run failed";
     return NextResponse.json({ error: message }, { status: 500 });

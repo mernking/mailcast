@@ -10,6 +10,8 @@
  * a resumed conversation so runs keep context across panel sessions.
  */
 
+import type { TranscriptMessage } from "./runner.ts";
+
 export interface StoredToolCall {
   id: string;
   name: string;
@@ -17,11 +19,13 @@ export interface StoredToolCall {
   result?: unknown;
   error?: string;
   needsConfirmation?: boolean;
+  args?: unknown;
 }
 
 export interface StoredChatMessage {
   role: "user" | "assistant" | "system";
   text: string;
+  reasoning?: string;
   toolCalls?: StoredToolCall[];
   links?: Array<{ label: string; href: string; external?: boolean }>;
   provider?: string;
@@ -56,6 +60,27 @@ export function summarizeGoal(goal: string): string {
   if (!cleaned) return "New conversation";
   if (cleaned.length <= MAX_TITLE) return cleaned;
   return `${cleaned.slice(0, MAX_TITLE - 1).trimEnd()}…`;
+}
+
+/**
+ * Name a new chat locally (no LLM call): strip command-y prefixes and
+ * long tails, keep the intent. Pure string work — used the moment a
+ * conversation is created so it lands in history already named.
+ */
+export function generateConversationTitle(goal: string): string {
+  let text = (goal ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return "New conversation";
+  text = text
+    .replace(/^(please|kindly|can you|could you|i want you to|i need you to|help me|agent[:,]?|mailcast[:,]?|hey|hi|hello)\s+/i, "")
+    .replace(/\s+(please|thanks|thank you|now|today)\.?$/i, "")
+    .trim();
+  if (!text) return "New conversation";
+  text = text.charAt(0).toUpperCase() + text.slice(1);
+  const MAX = 48;
+  if (text.length <= MAX) return text;
+  const cut = text.slice(0, MAX);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > 20 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
 }
 
 export function newConversationId(): string {
@@ -131,24 +156,31 @@ export async function deleteConversation(db: ChatHistoryDb, id: string): Promise
  * assistant text plus compact tool-call results so the model keeps
  * context (ids, outcomes) without replaying full payloads forever.
  */
-export function buildConversationMessages(stored: StoredChatMessage[]): Array<{ role: string; content: unknown }> {
-  const out: Array<{ role: string; content: unknown }> = [];
+export function buildConversationMessages(stored: StoredChatMessage[]): TranscriptMessage[] {
+  const out: TranscriptMessage[] = [];
   for (const m of stored) {
     if (m.role === "user") {
       out.push({ role: "user", content: m.text });
       continue;
     }
     if (m.role === "assistant") {
-      const parts: string[] = [];
-      if (m.text) parts.push(m.text);
-      for (const call of m.toolCalls ?? []) {
-        parts.push(
-          call.ok
-            ? `[tool ${call.name} ok] ${JSON.stringify(call.result ?? "").slice(0, 500)}`
-            : `[tool ${call.name} failed] ${call.error ?? "error"}`
-        );
+      const calls = (m.toolCalls ?? []).filter((c) => c.ok || c.error);
+      out.push({
+        role: "assistant",
+        content: m.text ?? "",
+        ...(m.reasoning ? { reasoning: m.reasoning } : {}),
+        toolCalls: calls.map((c) => ({ id: c.id, name: c.name, args: c.args ?? {} })),
+      });
+      for (const call of calls) {
+        out.push({
+          role: "tool",
+          toolCallId: call.id,
+          name: call.name,
+          content: call.ok
+            ? JSON.stringify(call.result ?? "")
+            : JSON.stringify({ error: call.error ?? "error", needsConfirmation: call.needsConfirmation ?? false }),
+        });
       }
-      out.push({ role: "assistant", content: parts.join("\n") });
       continue;
     }
     out.push({ role: "assistant", content: m.text });

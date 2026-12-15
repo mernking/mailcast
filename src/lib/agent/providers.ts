@@ -64,28 +64,6 @@ export function resolveProviderConfig(env: EnvLike = process.env): ResolvedProvi
   };
 }
 
-function toProviderMessages(messages: unknown[]): Array<{ role: string; content: unknown }> {
-  const out: Array<{ role: string; content: unknown }> = [];
-  for (const m of messages) {
-    if (!m || typeof m !== "object") continue;
-    const msg = m as { role?: unknown; content?: unknown; results?: unknown };
-    if (msg.role === "tool-results" && Array.isArray(msg.results)) {
-      for (const r of msg.results as Array<{ tool_call_id?: string; content?: string }>) {
-        out.push({
-          role: "tool",
-          content: String(r.content ?? ""),
-          ...(r.tool_call_id ? { tool_call_id: r.tool_call_id } : {}),
-        } as never);
-      }
-      continue;
-    }
-    if (typeof msg.role === "string" && msg.role !== "tool-results") {
-      out.push({ role: msg.role, content: msg.content });
-    }
-  }
-  return out.length ? out : [{ role: "user", content: "" }];
-}
-
 async function readError(res: Response): Promise<string> {
   try {
     const body = await res.json() as { error?: { message?: string } | string; message?: string };
@@ -94,6 +72,47 @@ async function readError(res: Response): Promise<string> {
   } catch {
     return `HTTP ${res.status}`;
   }
+}
+
+
+interface TranscriptToolCall { id: string; name: string; args: unknown }
+
+function transcriptEntries(messages: unknown[]): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  for (const m of messages) {
+    if (!m || typeof m !== "object") continue;
+    const msg = m as { role?: unknown; content?: unknown; toolCalls?: TranscriptToolCall[]; toolCallId?: string; name?: unknown; results?: unknown };
+    if (msg.role === "tool" || msg.role === "tool-results") {
+      if (msg.role === "tool-results" && Array.isArray(msg.results)) {
+        for (const r of msg.results as Array<{ tool_call_id?: string; name?: string; content?: string }>) {
+          out.push({ kind: "tool", id: r.tool_call_id ?? "", name: r.name ?? "", content: String(r.content ?? "") });
+        }
+      } else {
+        out.push({ kind: "tool", id: String(msg.toolCallId ?? ""), name: String(msg.name ?? ""), content: String(msg.content ?? "") });
+      }
+      continue;
+    }
+    if (msg.role === "assistant") {
+      out.push({ kind: "assistant", content: typeof msg.content === "string" ? msg.content : String(msg.content ?? ""), toolCalls: msg.toolCalls ?? [] });
+      continue;
+    }
+    if (typeof msg.role === "string") {
+      out.push({ kind: "message", role: msg.role, content: typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content ?? "") });
+    }
+  }
+  return out;
+}
+
+function parseArgsJson(raw: unknown): unknown {
+  if (typeof raw === "string") {
+    try { return JSON.parse(raw || "{}"); } catch { return {}; }
+  }
+  return raw ?? {};
+}
+
+function extractReasoningFromChatMessage(message: { reasoning_content?: unknown; reasoning?: unknown }): string {
+  const r = message.reasoning_content ?? message.reasoning;
+  return typeof r === "string" ? r : "";
 }
 
 export function createOpenAIProvider(opts: {
@@ -112,6 +131,28 @@ export function createOpenAIProvider(opts: {
   return {
     name: opts.name ?? "openai",
     async nextTurn(messages: unknown[]): Promise<ProviderTurn> {
+      const input: Array<Record<string, unknown>> = [];
+      for (const entry of transcriptEntries(messages)) {
+        if (entry.kind === "message") {
+          input.push({ role: entry.role, content: entry.content });
+        } else if (entry.kind === "assistant") {
+          if (entry.content) input.push({ role: "assistant", content: entry.content });
+          for (const call of entry.toolCalls as TranscriptToolCall[]) {
+            input.push({
+              type: "function_call",
+              call_id: call.id,
+              name: call.name,
+              arguments: typeof call.args === "string" ? call.args : JSON.stringify(call.args ?? {}),
+            });
+          }
+        } else if (entry.kind === "tool") {
+          input.push({
+            type: "function_call_output",
+            call_id: entry.id,
+            output: String(entry.content ?? ""),
+          });
+        }
+      }
       const res = await fetchFn(`${baseUrl}/responses`, {
         method: "POST",
         headers: {
@@ -121,7 +162,7 @@ export function createOpenAIProvider(opts: {
         body: JSON.stringify({
           model: opts.model,
           instructions: systemPrompt,
-          input: toProviderMessages(messages),
+          input: input.length ? input : [{ role: "user", content: "" }],
           tools: toOpenAITools(),
         }),
       });
@@ -133,13 +174,17 @@ export function createOpenAIProvider(opts: {
       const toolCalls = (data.output ?? [])
         .filter((o) => o.type === "function_call" && o.name)
         .map((o) => ({ id: o.call_id ?? o.id ?? o.name!, name: o.name!, args: o.arguments ?? "{}" }));
+      const reasoning = (data.output ?? [])
+        .filter((o) => o.type === "reasoning")
+        .flatMap((o) => (o.content ?? []).map((c) => c.text ?? ""))
+        .join("\n");
       const text =
         typeof data.output_text === "string" && data.output_text
           ? data.output_text
           : (data.output ?? [])
               .flatMap((o) => (o.content ?? []).map((c) => c.text ?? ""))
               .join("");
-      return { toolCalls, text };
+      return { toolCalls, text, ...(reasoning ? { reasoning } : {}) };
     },
   };
 }
@@ -161,29 +206,48 @@ export function createAnthropicProvider(opts: {
   return {
     name: opts.name ?? "anthropic",
     async nextTurn(messages: unknown[]): Promise<ProviderTurn> {
-      // Anthropic wants tool results as user-role tool_result blocks.
       const anthropicMessages: Array<{ role: string; content: unknown }> = [];
-      for (const m of messages) {
-        if (!m || typeof m !== "object") continue;
-        const msg = m as { role?: unknown; content?: unknown; results?: unknown };
-        if (msg.role === "tool-results" && Array.isArray(msg.results)) {
-          anthropicMessages.push({
-            role: "user",
-            content: (msg.results as Array<{ tool_call_id?: string; content?: string }>).map((r) => ({
-              type: "tool_result",
-              tool_use_id: r.tool_call_id ?? "",
-              content: String(r.content ?? ""),
-            })),
+      const pendingToolResults: Array<Record<string, unknown>> = [];
+      const flushToolResults = () => {
+        if (!pendingToolResults.length) return;
+        anthropicMessages.push({ role: "user", content: [...pendingToolResults] });
+        pendingToolResults.length = 0;
+      };
+      for (const entry of transcriptEntries(messages)) {
+        if (entry.kind === "tool") {
+          pendingToolResults.push({
+            type: "tool_result",
+            tool_use_id: String(entry.id ?? ""),
+            content: String(entry.content ?? ""),
           });
           continue;
         }
-        if (typeof msg.role === "string") {
+        flushToolResults();
+        if (entry.kind === "assistant") {
+          const blocks: Array<Record<string, unknown>> = [];
+          const text = String(entry.content ?? "");
+          const calls = (entry.toolCalls as TranscriptToolCall[]) ?? [];
+          if (text) blocks.push({ type: "text", text });
+          for (const call of calls) {
+            blocks.push({
+              type: "tool_use",
+              id: call.id,
+              name: call.name,
+              input: parseArgsJson(call.args),
+            });
+          }
           anthropicMessages.push({
-            role: msg.role === "tool" ? "user" : msg.role,
-            content: typeof msg.content === "string" ? msg.content : String(msg.content ?? ""),
+            role: "assistant",
+            content: blocks.length ? blocks : text,
+          });
+        } else {
+          anthropicMessages.push({
+            role: entry.role === "system" ? "user" : String(entry.role),
+            content: String(entry.content ?? ""),
           });
         }
       }
+      flushToolResults();
       const res = await fetchFn(`${baseUrl}/messages`, {
         method: "POST",
         headers: {
@@ -208,7 +272,11 @@ export function createAnthropicProvider(opts: {
         .filter((b) => b.type === "tool_use" && b.name)
         .map((b) => ({ id: b.id ?? b.name!, name: b.name!, args: b.input ?? {} }));
       const text = blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
-      return { toolCalls, text };
+      const reasoning = blocks
+        .filter((b) => b.type === "thinking")
+        .map((b) => (b as { thinking?: string }).thinking ?? "")
+        .join("\n");
+      return { toolCalls, text, ...(reasoning ? { reasoning } : {}) };
     },
   };
 }
@@ -239,26 +307,35 @@ export function createOpenAICompatibleProvider(opts: {
       const chatMessages: Array<Record<string, unknown>> = [
         { role: "system", content: systemPrompt },
       ];
-      for (const m of messages) {
-        if (!m || typeof m !== "object") continue;
-        const msg = m as { role?: unknown; content?: unknown; results?: unknown };
-        if (msg.role === "tool-results" && Array.isArray(msg.results)) {
-          for (const r of msg.results as Array<{ tool_call_id?: string; name?: string; content?: string }>) {
-            chatMessages.push({
-              role: "tool",
-              tool_call_id: r.tool_call_id ?? "",
-              ...(r.name ? { name: r.name } : {}),
-              content: String(r.content ?? ""),
-            });
-          }
+      for (const entry of transcriptEntries(messages)) {
+        if (entry.kind === "tool") {
+          chatMessages.push({
+            role: "tool",
+            tool_call_id: String(entry.id ?? ""),
+            content: String(entry.content ?? ""),
+          });
           continue;
         }
-        if (typeof msg.role === "string") {
-          chatMessages.push({
-            role: msg.role,
-            content: typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content ?? ""),
-          });
+        if (entry.kind === "assistant") {
+          const calls = (entry.toolCalls as TranscriptToolCall[]) ?? [];
+          const msg: Record<string, unknown> = {
+            role: "assistant",
+            content: String(entry.content ?? "") || null,
+          };
+          if (calls.length) {
+            msg.tool_calls = calls.map((call) => ({
+              id: call.id,
+              type: "function",
+              function: {
+                name: call.name,
+                arguments: typeof call.args === "string" ? call.args : JSON.stringify(call.args ?? {}),
+              },
+            }));
+          }
+          chatMessages.push(msg);
+          continue;
         }
+        chatMessages.push({ role: String(entry.role), content: String(entry.content ?? "") });
       }
       const res = await fetchFn(`${baseUrl}/chat/completions`, {
         method: "POST",
@@ -277,6 +354,8 @@ export function createOpenAICompatibleProvider(opts: {
         choices?: Array<{
           message?: {
             content?: string | null;
+            reasoning_content?: unknown;
+            reasoning?: unknown;
             tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
           };
         }>;
@@ -289,7 +368,12 @@ export function createOpenAICompatibleProvider(opts: {
           name: c.function!.name!,
           args: c.function!.arguments ?? "{}",
         }));
-      return { toolCalls, text: typeof message?.content === "string" ? message.content : "" };
+      const reasoning = message ? extractReasoningFromChatMessage(message) : "";
+      return {
+        toolCalls,
+        text: typeof message?.content === "string" ? message.content : "",
+        ...(reasoning ? { reasoning } : {}),
+      };
     },
   };
 }
