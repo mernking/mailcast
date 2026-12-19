@@ -45,6 +45,12 @@ export function parseCliArgs(argv) {
     goal: undefined,
     yes: false,
     json: false,
+    templateAction: undefined,
+    templateName: undefined,
+    templateMJML: undefined,
+    templateHTML: undefined,
+    templateProject: undefined,
+    templateToken: undefined,
   };
 
   let positionalSet = false;
@@ -131,6 +137,64 @@ export function parseCliArgs(argv) {
         }
         opts.goal = rest.join(" ").trim();
         if (!opts.goal) throw new Error(`mailcast agent requires a goal, e.g. mailcast agent "send the spring newsletter"`);
+        break;
+      } else if (arg === "template") {
+        opts.command = "template";
+        const action = argv[++i];
+        if (!action || action !== "create") {
+          throw new Error(`Unknown template action "${action ?? ""}". Use: mailcast template create --name NAME --mjml MJML`);
+        }
+        opts.templateAction = "create";
+        // Parse remaining template options
+        while (i + 1 < argv.length) {
+          const next = argv[++i];
+          if (next === "--name") {
+            const v = argv[++i];
+            if (!v) throw new Error("--name requires a value.");
+            opts.templateName = v.trim();
+          } else if (next.startsWith("--name=")) {
+            opts.templateName = next.slice("--name=".length).trim();
+          } else if (next === "--mjml") {
+            const v = argv[++i];
+            if (!v) throw new Error("--mjml requires a value.");
+            opts.templateMJML = v.trim();
+          } else if (next.startsWith("--mjml=")) {
+            opts.templateMJML = next.slice("--mjml=".length).trim();
+          } else if (next === "--html") {
+            const v = argv[++i];
+            if (!v) throw new Error("--html requires a value.");
+            opts.templateHTML = v.trim();
+          } else if (next.startsWith("--html=")) {
+            opts.templateHTML = next.slice("--html=".length).trim();
+          } else if (next === "--project") {
+            const v = argv[++i];
+            if (!v) throw new Error("--project requires a value.");
+            opts.templateProject = v.trim();
+          } else if (next.startsWith("--project=")) {
+            opts.templateProject = next.slice("--project=".length).trim();
+          } else if (next === "--token") {
+            const v = argv[++i];
+            if (!v) throw new Error("--token requires a value.");
+            opts.templateToken = v.trim();
+          } else if (next.startsWith("--token=")) {
+            opts.templateToken = next.slice("--token=".length).trim();
+          } else if (next === "-p" || next === "--port") {
+            const v = argv[++i];
+            if (!v) throw new Error(`${next} requires a port number.`);
+            opts.port = validatePort(v);
+          } else if (next.startsWith("--port=")) {
+            opts.port = validatePort(next.slice("--port=".length));
+          } else if (next === "-H" || next === "--host") {
+            const v = argv[++i];
+            if (!v) throw new Error(`${next} requires a hostname.`);
+            opts.host = v.trim();
+          } else if (next.startsWith("--host=")) {
+            opts.host = next.slice("--host=".length).trim();
+          } else {
+            throw new Error(`Unknown template option "${next}". Run "mailcast --help" for usage.`);
+          }
+        }
+        if (!opts.templateName) throw new Error("mailcast template create requires --name.");
         break;
       } else if (arg === "help") {
         opts.command = "help";

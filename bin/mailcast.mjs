@@ -68,6 +68,7 @@ Commands:
   token create         Create a scoped API token for agents/CLI (--scope read|write|send|admin, --name NAME)
   token list           List API tokens (hashes never shown)
   token revoke --id ID Revoke an API token
+  template create      Create a newsletter template (--name NAME, --mjml MJML|--html HTML, [--project], [--token], [-p PORT], [-H HOST])
   agent "<goal>"       Run the AI agent (OpenAI/Anthropic key required) — confirms writes/sends unless --yes
   help                 Show this help message
 
@@ -475,6 +476,49 @@ async function handleAgent(homeDir, config, opts) {
   void confirm;
 }
 
+async function handleTemplate(homeDir, config, opts) {
+  const port = opts.port ?? config?.port ?? DEFAULT_PORT;
+  const host = opts.host ?? config?.host ?? DEFAULT_HOST;
+  const browserHost = host === "0.0.0.0" ? "localhost" : host;
+  const baseUrl = `http://${browserHost}:${port}`;
+
+  const token = opts.templateToken || process.env.MAILCAST_AGENT_TOKEN?.trim();
+  if (!token) {
+    console.error(
+      "mailcast template create needs an API token.\n" +
+      "Create one with: mailcast token create --scope write --name cli\n" +
+      "Then pass it with --token or set MAILCAST_AGENT_TOKEN."
+    );
+    process.exit(1);
+  }
+
+  const body = {
+    name: opts.templateName,
+    mjml: opts.templateMJML || null,
+    html: opts.templateHTML || null,
+    project: opts.templateProject || "{}",
+  };
+
+  const res = await fetch(`${baseUrl}/api/templates`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  }).catch((err) => {
+    throw new Error(`Could not reach MailCast at ${baseUrl} (${err instanceof Error ? err.message : String(err)}). Start it with \`mailcast\` first.`);
+  });
+
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.error(payload.error || `Template create failed (HTTP ${res.status})`);
+    process.exit(1);
+  }
+
+  console.log(`Template created: ${payload.name} (id: ${payload.id})`);
+}
+
 async function handleStatus(homeDir, opts) {
   const config = loadConfig(homeDir);
   const port = opts.port ?? config?.port ?? DEFAULT_PORT;
@@ -714,6 +758,15 @@ async function main() {
       process.exit(1);
     }
     await handleAgent(homeDir, configForToken, opts);
+    return;
+  }
+
+  if (opts.command === "template") {
+    if (!configForToken) {
+      console.error("MailCast is not configured yet. Run `mailcast` first.");
+      process.exit(1);
+    }
+    await handleTemplate(homeDir, configForToken, opts);
     return;
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "mailcast",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Self-hosted Gmail newsletter studio, visual form builder, and multi-channel automation CLI",
   "license": "SEE LICENSE IN LICENSE",
   "keywords": [
